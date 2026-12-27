@@ -116,14 +116,30 @@ export function readQuestions(card: ReplyCard): Question[] {
     const many = askedHint.many || detailHint.many
     const options = optionsOf(offered)
     const plain = options.map((option) => option.replace(RECOMMENDED, ''))
-    const said = [
-      suggested.trim(),
-      ...optionsOf(suggested),
-      ...suggested.split(/\s*[+＋]\s*/),
+    const trimmedSuggested = suggested.trim()
+    const cleanSuggested = trimmedSuggested.replace(RECOMMENDED, '')
+    const suggestedOptions = optionsOf(suggested)
+    const exact = [
+      trimmedSuggested,
+      cleanSuggested,
+      ...suggestedOptions,
       ...options
         .filter((option) => RECOMMENDED.test(option))
         .map((o) => o.replace(RECOMMENDED, '')),
     ]
+    const hasExactMatch = plain.some(
+      (option) =>
+        option === trimmedSuggested ||
+        option === cleanSuggested ||
+        suggestedOptions.includes(option),
+    )
+    const plusParts = /\s+[+＋]\s+/.test(cleanSuggested)
+      ? cleanSuggested.split(/\s+[+＋]\s+/)
+      : cleanSuggested.split(/\s*[+＋]\s*/)
+    const said =
+      !hasExactMatch && plusParts.length > 1 && plusParts.every((part) => part !== '')
+        ? [...exact, ...plusParts]
+        : exact
     return {
       text: askedHint.text,
       many,
