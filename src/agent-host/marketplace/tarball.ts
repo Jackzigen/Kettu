@@ -261,6 +261,13 @@ export function entryPath(name: string): string | null {
   return inner.join('/')
 }
 
+const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+
+/** Whether a path holds a segment that is a reserved Windows device name. */
+function reservedWindowsName(path: string): boolean {
+  return path.split('/').some((part) => WINDOWS_RESERVED.test(part))
+}
+
 interface DecompressEntry {
   path: string
   type: string
@@ -307,6 +314,10 @@ export function checkedEntries(
 ): Tarball {
   const files: TarFile[] = []
   const links: string[] = []
+  // Paths that differ only in case or normalization collide on macOS and Windows volumes.
+  const seen = new Set<string>()
+  const unsafe = (path: string) =>
+    new LocalizedError({ key: 'marketSkills.github.unsafePath', params: { path } })
   for (const entry of entries) {
     if (entry.type === 'directory') continue
     const path = entryPath(entry.path)
@@ -318,6 +329,10 @@ export function checkedEntries(
         params: { path: entry.path },
       })
     }
+    if (reservedWindowsName(path)) throw unsafe(path)
+    const key = path.normalize('NFC').toLowerCase()
+    if (seen.has(key)) throw unsafe(path)
+    seen.add(key)
     if (entry.type === 'symlink' || entry.type === 'link') {
       links.push(path)
       continue
