@@ -656,6 +656,7 @@ function FilesWorkspace({ projectPath, panel }: FilesPanelProps) {
   const stage = (
     <div
       className="kp-files-ws__stage"
+      data-drawer={(!wide && drawerOpen) || undefined}
       onPointerDownCapture={() => dismissNarrowDrawer()}
       onFocusCapture={(event) => {
         if (
