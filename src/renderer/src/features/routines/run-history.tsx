@@ -117,7 +117,9 @@ export function RunHistory({ routine }: { routine: RoutineView }) {
               <Button
                 size="md"
                 variant="secondary"
-                onClick={() => void useRoutinesStore.getState().loadRuns(routine.id)}
+                onClick={() =>
+                  void useRoutinesStore.getState().loadRuns(routine.id, state.failedMore === true)
+                }
               >
                 {t('page.retry')}
               </Button>

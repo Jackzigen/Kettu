@@ -34,6 +34,7 @@ export interface RunsState {
   older: number | null
   loading: boolean
   error: string | null
+  failedMore: boolean
 }
 
 /** The run that ended last, for the pages' live region. */
@@ -280,13 +281,17 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
             older: current?.older ?? null,
             loading: true,
             error: null,
+            failedMore: false,
           },
         },
       }))
     } else {
       if (!current?.older) return
       set((state) => ({
-        runs: { ...state.runs, [routineId]: { ...current, loading: true, error: null } },
+        runs: {
+          ...state.runs,
+          [routineId]: { ...current, loading: true, error: null, failedMore: false },
+        },
       }))
     }
     const before = more ? (current?.older ?? undefined) : undefined
@@ -300,7 +305,13 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
         return {
           runs: {
             ...state.runs,
-            [routineId]: { items, older: page.older, loading: false, error: null },
+            [routineId]: {
+              items,
+              older: page.older,
+              loading: false,
+              error: null,
+              failedMore: false,
+            },
           },
         }
       })
@@ -311,7 +322,12 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
         return {
           runs: {
             ...state.runs,
-            [routineId]: { ...shown, loading: false, error: errorMessage(error) },
+            [routineId]: {
+              ...shown,
+              loading: false,
+              error: errorMessage(error),
+              failedMore: more,
+            },
           },
         }
       })
