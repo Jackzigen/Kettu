@@ -94,7 +94,7 @@ export const MAX_PAIRING_ADDRESSES = 16
 /** The most relays a code carries. */
 export const MAX_PAIRING_RELAYS = 4
 /** The most self-hosted relays a v5 pairing code carries. */
-export const MAX_PAIRING_OWN_RELAYS = 4
+export const MAX_PAIRING_OWN_RELAYS = 5
 /** The most routing order slots a v5 pairing code carries. */
 export const MAX_PAIRING_ORDER = 8
 
@@ -131,7 +131,7 @@ export interface PairingRelay {
   pin?: string
   /** From version 4: the host's primary self-hosted own relay origin and optional certificate pin. */
   own?: { url: string; pin?: string }
-  /** From version 5: up to 4 enabled self-hosted own relays in host priority order. */
+  /** From version 5: up to 5 enabled self-hosted own relays in host priority order. */
   owns?: { url: string; pin?: string }[]
   /** From version 5: cloud relay groups actively served by the host. */
   groups?: RelayGroup[]
