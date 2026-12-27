@@ -1305,7 +1305,7 @@ export async function removeContainerSafely(
   }
 }
 
-async function sameFileContent(fileA: string, fileB: string): Promise<boolean> {
+export async function sameFileContent(fileA: string, fileB: string): Promise<boolean> {
   let infoA
   let infoB
   try {

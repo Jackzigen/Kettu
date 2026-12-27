@@ -10,6 +10,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  readlink,
   realpath,
   rmdir,
   stat,
@@ -68,6 +69,7 @@ import {
   removeContainerSafely,
   resolveAddedRepositoryPath,
   resolveRequestedRepositories,
+  sameFileContent,
   selectWorktreeRepositories,
   sharePlainProjectEntries,
   sortDeepestFirst,
@@ -1824,17 +1826,66 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
     return ok(result) && result.stdout.startsWith('160000 ')
   }
 
+  function isIgnoredNodeModules(rel: string): boolean {
+    const folded = platform === 'win32' ? rel.toLowerCase() : rel
+    return folded.split('/').includes('node_modules')
+  }
+
+  async function countIgnoredEntry(wtTarget: string, projTarget: string): Promise<number> {
+    const info = await lstat(wtTarget).catch((error: NodeJS.ErrnoException) => error)
+    if (info instanceof Error) return info.code === 'ENOENT' ? 0 : 1
+    if (info.isSymbolicLink()) {
+      try {
+        const [wtLink, projInfo] = await Promise.all([readlink(wtTarget), lstat(projTarget)])
+        return projInfo.isSymbolicLink() && wtLink === (await readlink(projTarget)) ? 0 : 1
+      } catch {
+        return 1
+      }
+    }
+    if (info.isFile()) return (await sameFileContent(wtTarget, projTarget).catch(() => false)) ? 0 : 1
+    if (!info.isDirectory()) return 0
+    const entries = await readdir(wtTarget, { withFileTypes: true }).catch(() => null)
+    if (entries === null) return 1
+    let total = 0
+    for (const entry of entries) {
+      const name = platform === 'win32' ? entry.name.toLowerCase() : entry.name
+      if (name === 'node_modules' || name === '.git') continue
+      total += await countIgnoredEntry(p.join(wtTarget, entry.name), p.join(projTarget, entry.name))
+    }
+    return total
+  }
+
   async function countEntries(
     worktree: string,
+    repoPath: string,
     managedChildPaths?: ReadonlySet<string>,
   ): Promise<number> {
-    const result = await git(worktree, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-    if (!ok(result)) throw gitError('git status', result)
+    const baseArgs = ['status', '--porcelain=v1', '-z', '--untracked-files=all']
+    let result = await git(worktree, [...baseArgs, '--ignored=matching'])
+    // Degrade to untracked-only if git rejects or fails the ignored scan.
+    if (!ok(result)) {
+      result = await git(worktree, baseArgs)
+      if (!ok(result)) throw gitError('git status', result)
+    }
     const fields = result.stdout.split('\0')
     let count = 0
+    let projectRoot: string | undefined
     for (let i = 0; i < fields.length; i++) {
       const field = fields[i]!
       if (field === '') continue
+      if (field[0] === '!' && field[1] === '!') {
+        if (field.length <= 3) continue
+        const rel = field.slice(3).replace(/\\/g, '/').replace(/\/+$/, '')
+        if (rel === '' || isIgnoredNodeModules(rel)) continue
+        if (managedChildPaths?.has(platform === 'win32' ? rel.toLowerCase() : rel)) continue
+        if (projectRoot === undefined) {
+          const top = await git(repoPath, ['rev-parse', '--show-toplevel']).catch(() => null)
+          projectRoot = top && ok(top) && top.stdout.trim() !== '' ? top.stdout.trim() : repoPath
+        }
+        const parts = rel.split('/')
+        count += await countIgnoredEntry(p.join(worktree, ...parts), p.join(projectRoot, ...parts))
+        continue
+      }
       const isRenameOrCopy = field[0] === 'R' || field[0] === 'C'
       // Skip unstaged-only submodule dirtiness for child worktrees tracked independently in this
       // task folder; staged gitlink updates (`field[0] !== ' '`) are still counted.
@@ -2034,7 +2085,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
       folderThere && !there && (await isSafeLeftoverDir(repoPath, worktreePath, containerRoot))
     const existsOnDisk = there || leftoverThere
     const head = await branchHead(repoPath, branch)
-    const uncommitted = there ? await countEntries(worktreePath, managedChildPaths) : 0
+    const uncommitted = there ? await countEntries(worktreePath, repoPath, managedChildPaths) : 0
     const targets = await mergeTargets(repoPath, baseRefName)
     // Commits the base already has locally are not lost with the branch either.
     const base = head === null ? await resolveCommit(repoPath, baseOid) : baseOid
