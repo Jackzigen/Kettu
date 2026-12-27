@@ -78,7 +78,7 @@ export function assertSafePushTarget(headBranch: string, baseBranch: string): vo
 /** Builds strictly non-force push arguments targeting the PR head branch only. */
 export function buildNonForcePushArgs(headBranch: string, baseBranch: string): string[] {
   const { head } = normalizePushTarget(headBranch, baseBranch)
-  return ['push', 'origin', '--', `HEAD:refs/heads/${head}`]
+  return ['push', 'origin', '--no-follow-tags', '--', `HEAD:refs/heads/${head}`]
 }
 
 /** Identifies permanent permission, auth, conflict, or non-fast-forward errors that must halt AutoFix. */

@@ -207,7 +207,7 @@ describe('AutoFix prompt & push safety guards', () => {
     expect(() => assertSafePushTarget('feat..main', 'main')).toThrow()
 
     const args = buildNonForcePushArgs('feat/3063', 'main')
-    expect(args).toEqual(['push', 'origin', '--', 'HEAD:refs/heads/feat/3063'])
+    expect(args).toEqual(['push', 'origin', '--no-follow-tags', '--', 'HEAD:refs/heads/feat/3063'])
     expect(args).not.toContain('--force')
     expect(args).not.toContain('-f')
     expect(args).not.toContain('--force-with-lease')
@@ -358,7 +358,7 @@ describe('AutoFixService orchestration', () => {
     expect(finalWatch.worktreeIsolated).toBe(true)
     expect(finalWatch.pushedSha).toBe('new-pushed-sha')
     const pushCmd = commands.find((args) => args[0] === 'push')
-    expect(pushCmd).toEqual(['push', 'origin', '--', 'HEAD:refs/heads/fix/42-flaky'])
+    expect(pushCmd).toEqual(['push', 'origin', '--no-follow-tags', '--', 'HEAD:refs/heads/fix/42-flaky'])
   })
 
   it('deduplicates repeated polls on the same head commit and failure digest', async () => {
