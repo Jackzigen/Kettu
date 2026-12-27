@@ -49,7 +49,13 @@ import {
   mapV2PermissionRequest,
   mapV2SessionUpdate,
 } from './mapper'
-import { patchMeta, TASK_OUTPUT_BYTES, V2TerminalTracker } from './terminals'
+import {
+  patchMeta,
+  sanitizeTerminalText,
+  TASK_OUTPUT_BYTES,
+  TerminalOutputSanitizer,
+  V2TerminalTracker,
+} from './terminals'
 
 function makeTarget(options?: {
   onPermission?: (req: PermissionRequest, signal: AbortSignal) => Promise<PermissionAnswer>
@@ -198,6 +204,103 @@ describe('ACP v2 terminals and metadata patches', () => {
     const tail = tracker.readTail('s1', 't1')
     expect(tail?.truncated).toBe(true)
     expect(Buffer.byteLength(tail!.output, 'utf8')).toBe(TASK_OUTPUT_BYTES)
+  })
+
+  it('preserves ANSI and CRLF sanitization state across arbitrary chunk boundaries (#12941)', () => {
+    const whole = [
+      '\u001b]0;build: 你好\u0007',
+      '\u001b[38;2;255;128;0mstep 1\u001b[0m\r\n',
+      '\u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\\r\n',
+      '\u001b[?25l\u001b[2 q\u001bMprogress 10%\rprogress 20%\r\u001b[0m\n',
+      'done\r\r\n',
+    ].join('')
+    const expected = sanitizeTerminalText(whole)
+    expect(expected).toBe('step 1\nlink\nprogress 10%\rprogress 20%\ndone\r\n')
+
+    const bytes = Buffer.from(whole, 'utf8')
+    const feedSlices = (slices: Buffer[]): string => {
+      const tracker = new V2TerminalTracker()
+      let appended = ''
+      let now = 100
+      for (const slice of slices) {
+        const res = tracker.applyChunk(
+          's1',
+          { terminalId: 't1', data: slice.toString('base64') },
+          ++now,
+        )
+        appended += res.appended
+      }
+      expect(tracker.get('s1', 't1')?.text).toBe(appended)
+      return appended
+    }
+
+    // Every possible 2-way byte split matches whole-string sanitization.
+    for (let cut = 1; cut < bytes.length; cut++) {
+      expect(feedSlices([bytes.subarray(0, cut), bytes.subarray(cut)])).toBe(expected)
+    }
+
+    // Single-byte streaming also matches whole-string sanitization.
+    const singleBytes = Array.from({ length: bytes.length }, (_, i) => bytes.subarray(i, i + 1))
+    expect(feedSlices(singleBytes)).toBe(expected)
+  })
+
+  it('keeps lone CR as carriage return, flushes on exit, resets on snapshot, and caps runaway OSC (#12941)', () => {
+    const tracker = new V2TerminalTracker()
+    const push = (text: string, now: number) =>
+      tracker.applyChunk(
+        's1',
+        { terminalId: 't1', data: Buffer.from(text, 'utf8').toString('base64') },
+        now,
+      )
+
+    // Split CRLF produces one LF; lone CR stays CR without becoming LF.
+    expect(push('line1\r', 100).appended).toBe('line1')
+    expect(push('\n50%\r', 101).appended).toBe('\n50%')
+    expect(push('60%\r', 102).appended).toBe('\r60%')
+    expect(tracker.get('s1', 't1')?.text).toBe('line1\n50%\r60%')
+
+    // Exit flushes carried trailing CR so no bytes are silently dropped.
+    const exited = tracker.applyUpdate('s1', { terminalId: 't1', exitStatus: { exitCode: 0 } }, 103)
+    expect(exited.outputReplaced).toBe(true)
+    expect(exited.state.text).toBe('line1\n50%\r60%\r')
+
+    // Authoritative snapshot resets prior pending escape/CR state before decoding.
+    tracker.applyUpdate('s1', { terminalId: 't1', exitStatus: null }, 104)
+    expect(push('\u001b[3', 105).appended).toBe('')
+    const snap = tracker.applyUpdate(
+      's1',
+      { terminalId: 't1', output: { data: Buffer.from('2mfresh\r\n', 'utf8').toString('base64') } },
+      106,
+    )
+    expect(snap.outputReplaced).toBe(true)
+    expect(snap.state.text).toBe('2mfresh\n')
+
+    // Unterminated OSC stays pending across chunks without partial stripping, then clears on BEL.
+    expect(push('\u001b]0;part1', 107).appended).toBe('')
+    expect(push(' part2', 108).appended).toBe('')
+    expect(push('\u0007after', 109).appended).toBe('after')
+
+    // Runaway OSC beyond the pending cap flushes as plain text while preserving later CSI stripping.
+    const runaway = `\u001b]0;${'x'.repeat(5000)}`
+    const flushed = push(`${runaway}\u001b[31mok\u001b[0m`, 110)
+    expect(flushed.appended).toBe(`${runaway}ok`)
+
+    // Pending tail lives outside `state.text` so truncation does not corrupt a carried sequence.
+    const filler = 'z'.repeat(256 * 1024)
+    expect(push(`${filler}\u001b[3`, 111).state.truncated).toBe(true)
+    const afterTrunc = push('2mTAIL', 112)
+    expect(afterTrunc.appended).toBe('TAIL')
+    expect(afterTrunc.state.text.endsWith('zzzzTAIL')).toBe(true)
+
+    // Direct sanitizer flush and reset semantics.
+    const sanitizer = new TerminalOutputSanitizer()
+    expect(sanitizer.push('abc\u001b[3')).toBe('abc')
+    expect(sanitizer.flush()).toBe('\u001b[3')
+    expect(sanitizer.flush()).toBe('')
+    expect(sanitizer.push('def\r')).toBe('def')
+    sanitizer.reset()
+    expect(sanitizer.flush()).toBe('')
+    expect(sanitizer.push('\n')).toBe('\n')
   })
 })
 
