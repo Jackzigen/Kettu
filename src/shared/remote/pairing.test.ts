@@ -8,6 +8,7 @@ import {
   isPairingAttempt,
   isPairingState,
   MAX_PAIRING_ADDRESSES,
+  MAX_PAIRING_OWN_RELAYS,
   MULTI_RELAY_PAIRING_VERSION,
   pairingCode,
   pairingLink,
@@ -412,7 +413,7 @@ describe('pairing codes', () => {
     expect(decodeRaw(officialAutoText)[81]).toBe(0x02)
     expect(decodePairing(officialAutoText)).toEqual(officialAuto)
 
-    // Own relays clamp at MAX_PAIRING_OWN_RELAYS (4) cleanly on encode.
+    // Own relays clamp at MAX_PAIRING_OWN_RELAYS (5) cleanly on encode.
     const sixOwns = Array.from({ length: 6 }, (_, i) => ({
       url: `https://relay-${i}.example.com`,
     }))
@@ -432,7 +433,7 @@ describe('pairing codes', () => {
       }),
     )!
     expect(clamped.version).toBe(MULTI_RELAY_PAIRING_VERSION)
-    expect(clamped.relay?.owns).toEqual(sixOwns.slice(0, 4))
+    expect(clamped.relay?.owns).toEqual(sixOwns.slice(0, MAX_PAIRING_OWN_RELAYS))
     expect(clamped.relay?.own).toEqual(sixOwns[0])
 
     // Rejects malformed v5 buffers: unknown flag bits, invalid order token, truncated pin.
