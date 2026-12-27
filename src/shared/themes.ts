@@ -3023,7 +3023,7 @@ function backgroundUnderOverlay(
 ): Rgba[] {
   const imgOpacity = bg.opacity ?? 1
   const overlayParsed = bg.overlay ? parseColor(bg.overlay) : null
-  const overlayAlpha = overlayParsed ? clamp(overlayParsed.a * (bg.overlayOpacity ?? 1)) : 0
+  const overlayAlpha = overlayParsed ? clamp(overlayParsed.a * (bg.overlayOpacity ?? 0.5)) : 0
   const overlayLayer: Rgba = overlayParsed
     ? { r: overlayParsed.r, g: overlayParsed.g, b: overlayParsed.b, a: overlayAlpha }
     : { r: 0, g: 0, b: 0, a: 0 }
@@ -3067,7 +3067,7 @@ export function contrastIssues(
     const modeBgs = options.backgrounds?.[mode]
     const modeWin = options.window?.[mode]
     const windowTranslucent = Boolean(modeWin?.material && modeWin.material !== 'none')
-    const windowOpacity = modeWin?.opacity ?? 1
+    const windowOpacity = windowTranslucent ? (modeWin?.opacity ?? 0.78) : 1
 
     const rawWindowBases: Rgba[] = modeBgs?.window
       ? backgroundUnderOverlay(modeBgs.window, read('bg-sidebar') ?? read('bg-app'), [BLACK, WHITE])
