@@ -14,7 +14,13 @@ import type { AgentAccount, ContextBreakdown, PlanLimit } from '@shared/agent-ho
 import { carriedEffort } from '@shared/effort'
 import { mcpCallOf } from '@shared/mcp-call'
 import type { Platform } from '@shared/platform'
-import type { ConfigOption, PendingElicitation, TokenTotals, ToolEntry } from '@shared/thread'
+import type {
+  ConfigOption,
+  Patch,
+  PendingElicitation,
+  TokenTotals,
+  ToolEntry,
+} from '@shared/thread'
 import { claudeGoesTo } from '../agent-gateway/config'
 import { claudeModelsOn, type GatewayModelList } from '../agent-gateway/listing'
 import {
@@ -68,6 +74,7 @@ import {
   type MapperEffect,
   type MapperOutput,
 } from '../session-updates'
+import { callsRunningOn } from '../sessions/agent-tasks'
 import { isClaudeRowlessCall } from '../plan-tool'
 import { SERVICE_NAME } from '../service-name'
 import { GATEWAY_TOOL } from '../tool-gateway'
@@ -2894,6 +2901,26 @@ export class ClaudeConnection implements AgentConnection {
     if (waitingForSteer) {
       const resumed = resumedBeforeSteer(aborted)
       if (resumed) this.tellTurn(session, resumed)
+      if (aborted) {
+        this.deliver({
+          sessionId: session.id,
+          map: (ctx) => {
+            const running = callsRunningOn(ctx.thread.session)
+            return {
+              patches: ctx.thread.order.flatMap((id): Patch[] => {
+                const entry = ctx.thread.byId[id]
+                const open =
+                  entry?.kind === 'tool' &&
+                  (entry.status === 'pending' || entry.status === 'in_progress')
+                return open && !running.has(id)
+                  ? [{ op: 'entry.update', id, changes: { status: 'cancelled' } }]
+                  : []
+              }),
+              effects: [],
+            }
+          },
+        })
+      }
       // Do not settle on an aborted pre-steer segment or on a completed result whose explicit
       // `user_message_uuid(s)` proves it finished before an injected steer was consumed.
       turn.lastReply = null
