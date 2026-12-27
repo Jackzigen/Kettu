@@ -27,6 +27,7 @@ import { isActivelyRunning } from '@shared/agent-host'
 import type { AgentInboxOption, AgentInboxOptionPreview } from '@shared/agent-inbox'
 import type { DecisionOption } from '@shared/decision'
 import { createImeCompositionGuard, shouldSubmitOnEnterKeyDown } from '@shared/ime-guard'
+import { cutText } from '@shared/whole-text'
 import { Icon } from '@renderer/components/affect/app-shell'
 import {
   DropdownMenu,
@@ -473,13 +474,14 @@ export function InboxMessageView({
       setDraftForSender(targetSenderKey, '')
       try {
         if (latest && latest.status === 'open') {
+          const label = shownText.length > 80 ? `${cutText(shownText, 79)}…` : shownText
           await useAgentInboxStore.getState().answer(
             latest.id,
             {
               ...(optionId ? { option: optionId } : {}),
               ...(trimmed ? { text: trimmed } : {}),
             },
-            shownText,
+            label,
           )
         } else if (sender.sessionId && trimmed) {
           await sendInboxNote(sender.sessionId, trimmed)
