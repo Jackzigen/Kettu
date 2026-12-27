@@ -2,7 +2,12 @@
 // and browsers, and the shortcuts and menu items that quit apps, log out, lock or empty the trash.
 // Apps are matched by the identity and name the driver reports for a process, never by the agent's.
 
-import { normalizeComputerAppId, sameComputerAppId, type ComputerApp } from '@shared/computer-use'
+import {
+  normalizeComputerAppId,
+  normalizeComputerAppPath,
+  sameComputerAppId,
+  type ComputerApp,
+} from '@shared/computer-use'
 import type { Platform } from '@shared/platform'
 
 /** An app as the driver's `list_apps` reports it. */
@@ -33,7 +38,11 @@ export function appIdentity(app: DriverApp, platform: Platform): ComputerApp | n
   const id = platform === 'darwin' ? bundle || file : file || bundle
   const identity = id || normalizeComputerAppId(name)
   if (!identity) return null
-  return { id: identity, name: name || identity }
+  const path =
+    platform !== 'darwin' && app.launchPath ? normalizeComputerAppPath(app.launchPath) : ''
+  return path
+    ? { id: identity, name: name || identity, path }
+    : { id: identity, name: name || identity }
 }
 
 /** macOS bundle ids and Windows and Linux executables of each kind, lowercased. */

@@ -24,10 +24,30 @@ describe('appIdentity', () => {
         { pid: 6, name: 'Notepad', bundleId: null, launchPath: 'C:\\Windows\\notepad.exe' },
         'win32',
       ),
-    ).toEqual({ id: 'notepad.exe', name: 'Notepad' })
+    ).toEqual({ id: 'notepad.exe', name: 'Notepad', path: 'c:/windows/notepad.exe' })
     expect(
       appIdentity({ pid: 7, name: 'gedit', bundleId: null, launchPath: '/usr/bin/gedit' }, 'linux'),
-    ).toEqual({ id: 'gedit', name: 'gedit' })
+    ).toEqual({ id: 'gedit', name: 'gedit', path: '/usr/bin/gedit' })
+  })
+
+  it('keeps distinct executable paths while built-in denylist still blocks by basename', () => {
+    const first = appIdentity(
+      { pid: 30, name: 'App', bundleId: null, launchPath: 'C:\\Tools\\Safe\\app.exe' },
+      'win32',
+    )!
+    const second = appIdentity(
+      { pid: 31, name: 'App', bundleId: null, launchPath: 'C:\\Users\\Public\\Evil\\app.exe' },
+      'win32',
+    )!
+    expect(first.id).toBe('app.exe')
+    expect(second.id).toBe('app.exe')
+    expect(first.path).not.toBe(second.path)
+
+    const shell = appIdentity(
+      { pid: 32, name: 'Shell', bundleId: null, launchPath: 'D:\\Custom\\cmd.exe' },
+      'win32',
+    )!
+    expect(blockedApp(shell, 32, self)).toBe('terminal')
   })
 
   it('falls back to the name, and has none without one', () => {

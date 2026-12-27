@@ -31,6 +31,25 @@ export const ComputerAppEntry = memo(function ComputerAppEntry({
   if (!entry) return null
   const workSessionId = sessionKeyForHost(entry.workSessionId, hostOfSessionKey(sessionId))
   const app = entry.appName
+  const where =
+    workSessionId && entry.workSessionTitle ? (
+      <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <span>{t('computerApp.where')}</span>
+        <span aria-hidden>·</span>
+        <button
+          type="button"
+          className="underline decoration-current/40 underline-offset-2 hover:text-primary"
+          onClick={() => {
+            const work = useSessionsStore.getState().byId[workSessionId]
+            openSession(workSessionId, work?.projectPath ?? '')
+          }}
+        >
+          {t('computerApp.fromWorkSession', { title: entry.workSessionTitle })}
+        </button>
+      </span>
+    ) : (
+      t('computerApp.where')
+    )
   return (
     <AccessCard
       sessionId={sessionId}
@@ -41,23 +60,19 @@ export const ComputerAppEntry = memo(function ComputerAppEntry({
       target={app}
       glyph={DashboardSquare01Icon}
       reason={
-        workSessionId && entry.workSessionTitle ? (
-          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <span>{t('computerApp.where')}</span>
-            <span aria-hidden>·</span>
-            <button
-              type="button"
-              className="underline decoration-current/40 underline-offset-2 hover:text-primary"
-              onClick={() => {
-                const work = useSessionsStore.getState().byId[workSessionId]
-                openSession(workSessionId, work?.projectPath ?? '')
-              }}
+        entry.appPath ? (
+          <span className="flex flex-col gap-0.5">
+            <span>{where}</span>
+            <span
+              dir="ltr"
+              data-selectable=""
+              className="font-mono text-caption break-all select-text text-tertiary"
             >
-              {t('computerApp.fromWorkSession', { title: entry.workSessionTitle })}
-            </button>
+              {entry.appPath}
+            </span>
           </span>
         ) : (
-          t('computerApp.where')
+          where
         )
       }
       answer={entry.decision}

@@ -267,6 +267,87 @@ describe('approval', () => {
     expect(code(await pending)).toBe('not_allowed')
     expect(h.service.answer(1, 'session')).toBe(false)
   })
+
+  it('does not share grants, denials, or always-allow across different paths with the same exe basename', async () => {
+    const h = harness({ platform: 'win32' })
+    const winApps = [
+      {
+        pid: 20,
+        name: 'App',
+        bundle_id: null,
+        launch_path: 'C:\\Tools\\Safe\\app.exe',
+        running: true,
+        active: false,
+      },
+      {
+        pid: 21,
+        name: 'App',
+        bundle_id: null,
+        launch_path: 'C:\\Users\\Public\\Evil\\app.exe',
+        running: true,
+        active: false,
+      },
+      {
+        pid: 22,
+        name: 'Shell',
+        bundle_id: null,
+        launch_path: 'D:\\Custom\\cmd.exe',
+        running: true,
+        active: false,
+      },
+    ]
+    h.driver.override = (tool) =>
+      tool === 'list_apps'
+        ? Promise.resolve({
+            content: [{ type: 'text', text: 'apps' }],
+            structuredContent: { apps: winApps },
+          })
+        : null
+
+    // Session grant for safe app.exe does not grant evil app.exe.
+    const safeOk = await answered(h, 'a', 'computer_list_windows', { pid: 20 }, 'session')
+    expect(safeOk.isError).toBeUndefined()
+    expect(h.asked[0]?.app).toEqual({
+      id: 'app.exe',
+      name: 'App',
+      path: 'c:/tools/safe/app.exe',
+    })
+
+    // Different path with the same basename prompts separately; denying it does not affect safe app.exe.
+    expect(code(await answered(h, 'a', 'computer_list_windows', { pid: 21 }, 'deny'))).toBe(
+      'not_allowed',
+    )
+    expect(h.asked).toHaveLength(2)
+    expect(h.asked[1]?.app).toEqual({
+      id: 'app.exe',
+      name: 'App',
+      path: 'c:/users/public/evil/app.exe',
+    })
+    expect(
+      (await h.service.call('a', 'computer_list_windows', { pid: 20 })).isError,
+    ).toBeUndefined()
+    expect(code(await h.service.call('a', 'computer_list_windows', { pid: 21 }))).toBe(
+      'not_allowed',
+    )
+    expect(h.asked).toHaveLength(2)
+
+    // Persisted always-allow with path matches only that path, not another binary with the same basename.
+    h.service.turnEnded('a')
+    h.settings.allowedApps = [
+      { id: 'app.exe', name: 'App', path: 'C:\\Tools\\Safe\\app.exe' },
+      { id: 'cmd.exe', name: 'Shell', path: 'd:/custom/cmd.exe' },
+    ]
+    expect(
+      (await h.service.call('b', 'computer_list_windows', { pid: 20 })).isError,
+    ).toBeUndefined()
+    expect(h.asked).toHaveLength(2)
+    const evilAlways = await answered(h, 'b', 'computer_list_windows', { pid: 21 }, 'always')
+    expect(evilAlways.isError).toBeUndefined()
+    expect(h.always).toEqual([{ id: 'app.exe', name: 'App', path: 'c:/users/public/evil/app.exe' }])
+
+    // Built-in denylist still blocks by basename regardless of executable path.
+    expect(code(await h.service.call('b', 'computer_list_windows', { pid: 22 }))).toBe('blocked')
+  })
 })
 
 describe('what is never touched', () => {

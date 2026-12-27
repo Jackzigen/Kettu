@@ -61,6 +61,8 @@ export interface ComputerApp {
   /** A bundle id on macOS; on Windows and Linux the executable's file name, lowercased. */
   id: string
   name: string
+  /** The executable's path on Windows and Linux; empty on macOS. */
+  path?: string
 }
 
 /** Normalizes a computer app identity (bundle id or executable filename) for case-insensitive matching. */
@@ -73,15 +75,32 @@ export function sameComputerAppId(a: string, b: string): boolean {
   return normalizeComputerAppId(a) === normalizeComputerAppId(b)
 }
 
+/** Normalizes an executable path for case-insensitive, separator-agnostic matching. */
+export function normalizeComputerAppPath(p: string): string {
+  return p.trim().replace(/\\/g, '/').toLowerCase()
+}
+
+/**
+ * Whether two apps refer to the same approval target: normalized paths when both carry one,
+ * otherwise normalized ids (macOS bundle ids and legacy entries without a path).
+ */
+export function sameComputerAppTarget(a: ComputerApp, b: ComputerApp): boolean {
+  const pathA = a.path ? normalizeComputerAppPath(a.path) : ''
+  const pathB = b.path ? normalizeComputerAppPath(b.path) : ''
+  if (pathA && pathB) return pathA === pathB
+  return sameComputerAppId(a.id, b.id)
+}
+
 export function isComputerApp(value: unknown): value is ComputerApp {
   if (typeof value !== 'object' || value === null) return false
-  const { id, name } = value as Record<string, unknown>
+  const { id, name, path } = value as Record<string, unknown>
   return (
     typeof id === 'string' &&
     id.trim().length > 0 &&
     id.length <= 512 &&
     typeof name === 'string' &&
-    name.length <= 512
+    name.length <= 512 &&
+    (path === undefined || (typeof path === 'string' && path.length <= 1_024))
   )
 }
 

@@ -127,6 +127,13 @@ export function AllowedAppRow({ app, onRemove }: { app: ComputerApp; onRemove?: 
     <div className="ui-sg-row">
       <Thing mark={<Icon icon={BrowserIcon} size={20} />} name={app.name}>
         <ItemLine>{app.id}</ItemLine>
+        {app.path && (
+          <ItemLine wrap>
+            <span dir="ltr" data-selectable="" className="font-mono break-all select-text">
+              {app.path}
+            </span>
+          </ItemLine>
+        )}
       </Thing>
       {onRemove && <SetButton onClick={onRemove}>{t('computer.allowedApps.remove')}</SetButton>}
     </div>

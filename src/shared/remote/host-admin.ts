@@ -9,7 +9,9 @@ import {
   isComputerApp,
   isStopShortcut,
   normalizeComputerAppId,
+  normalizeComputerAppPath,
   sameComputerAppId,
+  sameComputerAppTarget,
   type ComputerApp,
   type ComputerUseStatus,
 } from '../computer-use'
@@ -545,8 +547,9 @@ function sanitizeAllowedApps(raw: unknown): ComputerApp[] {
   const out: ComputerApp[] = []
   for (const app of raw) {
     if (!isComputerApp(app)) continue
-    if (out.some((known) => sameComputerAppId(known.id, app.id))) continue
-    out.push({ id: app.id, name: app.name })
+    if (out.some((known) => sameComputerAppTarget(known, app))) continue
+    const path = app.path ? normalizeComputerAppPath(app.path) : ''
+    out.push({ id: app.id, name: app.name, ...(path ? { path } : {}) })
   }
   return out
 }

@@ -157,7 +157,9 @@ import {
   isComputerApp,
   isStopShortcut,
   normalizeComputerAppId,
+  normalizeComputerAppPath,
   sameComputerAppId,
+  sameComputerAppTarget,
   type ComputerApp,
 } from '@shared/computer-use'
 import { REMOTE_DESKTOP_QUALITIES } from '@shared/remote-desktop'
@@ -550,23 +552,33 @@ function readShortcutOverrides(raw: unknown, problems: string[]): CustomShortcut
 /** The sites the "Always open" choice remembers, each a host mapped to where it opens. */
 /** Apps the user always allows, each once, with an identity the host would make. */
 const MAX_ALLOWED_APPS = 500
-const isComputerApps: Check = (value, path) => {
-  if (!Array.isArray(value) || value.length > MAX_ALLOWED_APPS) {
-    return `"${path}" must list at most ${MAX_ALLOWED_APPS} apps`
-  }
-  const ids = new Set<string>()
-  for (const app of value) {
-    if (!isComputerApp(app) || Object.keys(app).length !== 2) {
-      return `"${path}" must list apps as { id, name }, each id once`
+const computerAppsCheck =
+  (allowPath: boolean): Check =>
+  (value, path) => {
+    if (!Array.isArray(value) || value.length > MAX_ALLOWED_APPS) {
+      return `"${path}" must list at most ${MAX_ALLOWED_APPS} apps`
     }
-    const key = normalizeComputerAppId(app.id)
-    if (!key || ids.has(key)) {
-      return `"${path}" must list apps as { id, name }, each id once`
+    const seen: ComputerApp[] = []
+    for (const app of value) {
+      const keys = typeof app === 'object' && app !== null ? Object.keys(app) : []
+      const keysOk = allowPath
+        ? keys.every((k) => k === 'id' || k === 'name' || k === 'path')
+        : keys.length === 2
+      if (!isComputerApp(app) || !keysOk || (!allowPath && app.path !== undefined)) {
+        return `"${path}" must list apps as { id, name${allowPath ? ', path?' : ''} }, each ${allowPath ? 'target' : 'id'} once`
+      }
+      const dup = allowPath
+        ? seen.some((known) => sameComputerAppTarget(known, app))
+        : seen.some((known) => sameComputerAppId(known.id, app.id))
+      if (!normalizeComputerAppId(app.id) || dup) {
+        return `"${path}" must list apps as { id, name${allowPath ? ', path?' : ''} }, each ${allowPath ? 'target' : 'id'} once`
+      }
+      seen.push(app)
     }
-    ids.add(key)
+    return null
   }
-  return null
-}
+const isAllowedComputerApps: Check = computerAppsCheck(true)
+const isBlockedComputerApps: Check = computerAppsCheck(false)
 
 /** Reads stored Computer use app entries leniently: drops malformed rows and merges case-only duplicates. */
 function readComputerApps(value: unknown): ComputerApp[] {
@@ -1097,8 +1109,8 @@ const SECTION_FIELDS = {
   computerUse: {
     enabled: isBoolean,
     allowRemoteAgentAutomation: isBoolean,
-    allowedApps: isComputerApps,
-    blockedApps: isComputerApps,
+    allowedApps: isAllowedComputerApps,
+    blockedApps: isBlockedComputerApps,
     pauseOnUse: isBoolean,
     stopShortcut: isStopShortcutValue,
   },
@@ -4102,14 +4114,19 @@ export function withAllowedComputerApp(current: SettingsFile, app: unknown): Set
   }
   const allowed = current.computerUse.allowedApps
   if (
-    allowed.some((known) => sameComputerAppId(known.id, app.id)) ||
+    allowed.some((known) => sameComputerAppTarget(known, app)) ||
     allowed.length >= MAX_ALLOWED_APPS
   ) {
     return current
   }
   const next = structuredClone(current)
   const id = normalizeComputerAppId(app.id)
-  next.computerUse.allowedApps.push({ id, name: app.name.trim() || id })
+  const path = app.path ? normalizeComputerAppPath(app.path) : ''
+  next.computerUse.allowedApps.push({
+    id,
+    name: app.name.trim() || id,
+    ...(path ? { path } : {}),
+  })
   return next
 }
 

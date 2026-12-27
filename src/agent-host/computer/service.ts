@@ -27,7 +27,9 @@ import {
   COMPUTER_SETUP_POLL_MS,
   COMPUTER_SETUP_WAIT_MS,
   normalizeComputerAppId,
+  normalizeComputerAppPath,
   sameComputerAppId,
+  sameComputerAppTarget,
 } from '@shared/computer-use'
 import { CONTROL_WAIT_MS, ControlWait, SurfaceControls } from '@shared/control'
 import type { Platform } from '@shared/platform'
@@ -595,9 +597,18 @@ export class ComputerUse {
     const blockedApps = current.blockedApps ?? []
     if (blockedApps.length > 0) {
       for (const [sessionId, apps] of [...this.granted]) {
-        for (const grantedId of [...apps]) {
-          if (blockedApps.some((blocked) => sameComputerAppId(blocked.id, grantedId))) {
-            apps.delete(grantedId)
+        for (const grantedKey of [...apps]) {
+          const grantedId = grantedKey.includes('/')
+            ? (grantedKey.split('/').filter(Boolean).pop() ?? grantedKey)
+            : grantedKey
+          if (
+            blockedApps.some(
+              (blocked) =>
+                sameComputerAppId(blocked.id, grantedKey) ||
+                sameComputerAppId(blocked.id, grantedId),
+            )
+          ) {
+            apps.delete(grantedKey)
           }
         }
         if (apps.size === 0) this.granted.delete(sessionId)
@@ -890,7 +901,7 @@ export class ComputerUse {
     }
     if (
       this.deps.strictPermissions?.() &&
-      !settings.allowedApps.some((allowed) => sameComputerAppId(allowed.id, app.id))
+      !settings.allowedApps.some((allowed) => sameComputerAppTarget(allowed, app))
     ) {
       throw new ComputerToolError(
         'not_allowed',
@@ -1420,22 +1431,28 @@ export class ComputerUse {
     this.emit(hold)
   }
 
+  /** Key for per-session approval state: normalized path when present, else normalized id. */
+  private targetKey(app: ComputerApp): string {
+    const path = app.path ? normalizeComputerAppPath(app.path) : ''
+    return path || normalizeComputerAppId(app.id)
+  }
+
   /** The user's leave to use the app in the session, asking them on its first use. */
   private async approve(sessionId: string, app: ComputerApp, pid: number): Promise<void> {
     this.assertNotBlocked(app, pid)
-    if (this.deps.settings().allowedApps.some((allowed) => sameComputerAppId(allowed.id, app.id))) {
+    if (this.deps.settings().allowedApps.some((allowed) => sameComputerAppTarget(allowed, app))) {
       return
     }
-    const appId = normalizeComputerAppId(app.id)
-    if (this.granted.get(sessionId)?.has(appId)) return
-    if (this.denied.get(sessionId)?.has(appId)) throw notAllowed(app, 'deny')
+    const target = this.targetKey(app)
+    if (this.granted.get(sessionId)?.has(target)) return
+    if (this.denied.get(sessionId)?.has(target)) throw notAllowed(app, 'deny')
     if (this.deps.allowAppsDirectly?.(sessionId)) {
       const apps = this.granted.get(sessionId) ?? new Set<string>()
-      apps.add(appId)
+      apps.add(target)
       this.granted.set(sessionId, apps)
       return
     }
-    const key = `${sessionId}\n${appId}`
+    const key = `${sessionId}\n${target}`
     let asking = this.asking.get(key)
     if (!asking) {
       asking = this.ask(sessionId, app).finally(() => this.asking.delete(key))
@@ -1465,18 +1482,18 @@ export class ComputerUse {
     this.waiting.delete(requestId)
     clearTimeout(waiting.timer)
     const { sessionId, app } = waiting
-    const appId = normalizeComputerAppId(app.id)
+    const target = this.targetKey(app)
     const blockedOverride =
       (answer === 'session' || answer === 'always') && this.blockReason(app, 0) !== null
     const effectiveAnswer: ComputerAppAnswer = blockedOverride ? 'deny' : answer
     if (effectiveAnswer === 'session' || effectiveAnswer === 'always') {
       const apps = this.granted.get(sessionId) ?? new Set<string>()
-      apps.add(appId)
+      apps.add(target)
       this.granted.set(sessionId, apps)
       if (effectiveAnswer === 'always') this.deps.allowAlways(app)
     } else if (effectiveAnswer === 'deny' && recordDenial && !blockedOverride) {
       const apps = this.denied.get(sessionId) ?? new Set<string>()
-      apps.add(appId)
+      apps.add(target)
       this.denied.set(sessionId, apps)
     }
     this.deps.settled(requestId, effectiveAnswer)

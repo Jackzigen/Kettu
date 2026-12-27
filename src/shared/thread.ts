@@ -107,7 +107,7 @@ import type {
   ComputerSetupOutcome,
   ComputerSetupStep,
 } from './computer-use'
-import { isComputerSetupStep } from './computer-use'
+import { isComputerAppDecision, isComputerSetupStep } from './computer-use'
 import {
   isFileAccessCopiedFile,
   isFileAccessMode,
@@ -1857,9 +1857,10 @@ export interface ComputerAppEntry {
   id: string
   /** The host's id for the request, which the card's answer names. */
   requestId: number
-  /** The app's identity, which an Always allow is kept under, and its name. */
+  /** The app's identity, which an Always allow is kept under, its name, and optional exe path. */
   appId: string
   appName: string
+  appPath?: string
   decision: ComputerAppAnswer | null
   /** Set when a paired device gave the answer; the host's own windows give none. */
   device?: FromDevice
@@ -4672,10 +4673,9 @@ export function isThreadEntry(value: unknown): value is ThreadEntry {
         Number.isSafeInteger(value.requestId) &&
         typeof value.appId === 'string' &&
         typeof value.appName === 'string' &&
+        (value.appPath === undefined || typeof value.appPath === 'string') &&
         (value.decision === null ||
-          value.decision === 'session' ||
-          value.decision === 'always' ||
-          value.decision === 'deny' ||
+          isComputerAppDecision(value.decision) ||
           value.decision === 'timeout') &&
         (value.workSessionId === undefined || typeof value.workSessionId === 'string') &&
         (value.workSessionTitle === undefined || typeof value.workSessionTitle === 'string') &&
