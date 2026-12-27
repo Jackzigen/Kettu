@@ -169,6 +169,7 @@ interface Style {
   italics?: boolean
   strike?: boolean
   code?: boolean
+  link?: boolean
 }
 
 type Block = Paragraph | Table
@@ -190,6 +191,7 @@ class Converter {
   private run(text: string, style: Style): TextRun {
     return new TextRun({
       text,
+      ...(style.link ? { style: 'Hyperlink' } : {}),
       bold: style.bold,
       italics: style.italics,
       strike: style.strike,
@@ -235,16 +237,32 @@ class Converter {
         return [this.run(code, { ...style, code: true })]
       }
       case 'Link': {
-        const url = node.getChild('URL')
-        const label = this.inlines(node, style)
+        const marks = node.getChildren('LinkMark')
+        const url = marks[1]
+          ? node.getChildren('URL').find((u) => u.from >= marks[1]!.to)
+          : node.getChild('URL')
         const href = url ? this.slice(url) : ''
-        if (!/^https?:\/\//i.test(href)) return label
-        return [new ExternalHyperlink({ link: href, children: this.linked(node, style) })]
+        const isHttp = /^https?:\/\//i.test(href)
+        // Bound to the label span so the link's own URL child is not emitted as a nested hyperlink.
+        const label = this.inlines(
+          node,
+          isHttp ? { ...style, link: true } : style,
+          marks[0]?.to ?? node.from,
+          marks[1]?.from ?? node.to,
+        )
+        if (!isHttp) return label
+        return [
+          new ExternalHyperlink({
+            link: href,
+            children: label.length > 0 ? label : [this.linkRun('', style)],
+          }),
+        ]
       }
       case 'URL':
       case 'Autolink': {
         const url = node.name === 'URL' ? node : node.getChild('URL')
         const href = url ? this.slice(url) : ''
+        if (style.link) return [this.run(href, style)]
         return [
           /^https?:\/\//i.test(href)
             ? new ExternalHyperlink({ link: href, children: [this.linkRun(href, style)] })
@@ -271,18 +289,6 @@ class Converter {
 
   private linkRun(text: string, style: Style): TextRun {
     return new TextRun({ text, style: 'Hyperlink', bold: style.bold, italics: style.italics })
-  }
-
-  /** A link's label as the hyperlink's runs, which Word styles as a link. */
-  private linked(node: SyntaxNode, style: Style): TextRun[] {
-    const marks = node.getChildren('LinkMark')
-    const start = marks[0]?.to ?? node.from
-    const end = marks[1]?.from ?? node.to
-    const text = this.text
-      .slice(start, end)
-      .replace(/[*_`~]/g, '')
-      .replace(/\s+/g, ' ')
-    return [this.linkRun(text, style)]
   }
 
   private image(node: SyntaxNode): ParagraphChild {
