@@ -73,6 +73,7 @@ import { SERVICE_NAME } from '../service-name'
 import { GATEWAY_TOOL } from '../tool-gateway'
 import { activeConfigModel, nativeSidePrompt, sideOverridesDiffer } from '../side-chat'
 import { applyClaudeAnswerOverrides, resolvedClaudeAnswerModel } from './side-answer'
+import { normalizeModel } from '../usage/model'
 import { versionAtLeast } from '../versions'
 import {
   autoCompactWindow,
@@ -2876,9 +2877,13 @@ export class ClaudeConnection implements AgentConnection {
     }
     const mainModel = mainModelWithSuffix(session, session.model)
     const resolved = mainModel ? this.resolveWindow(session, mainModel, true) : null
+    // Claude Code prices with Anthropic rates, so drop its total if a non-Claude model ran.
+    const models = Object.keys(totals)
+    const polluted = models.length > 0 && models.some((m) => !normalizeModel(m).includes('claude'))
+    const cost = polluted || !Number.isFinite(result.total_cost_usd) ? null : result.total_cost_usd
     this.deliver({
       sessionId: session.id,
-      map: (ctx) => usageOutput(ctx, result.total_cost_usd, resolved),
+      map: (ctx) => usageOutput(ctx, cost, resolved),
     })
     for (const delivery of session.mapper.resized()) this.deliver(delivery)
     const claimed = turn?.models ?? session.unclaimed
@@ -4912,7 +4917,7 @@ function ownWindow(totals: Record<string, ModelUsage> | undefined, model: string
 /** The session's cost so far and its context window, after a result. */
 function usageOutput(
   ctx: MapperContext,
-  cost: number,
+  cost: number | null,
   window: ResolvedContextWindow | null,
 ): MapperOutput {
   const previous = ctx.thread.session.usage
@@ -4930,9 +4935,7 @@ function usageOutput(
             used: previous?.used ?? 0,
             size,
             ...(autoCompactWindow !== undefined ? { autoCompactWindow } : {}),
-            cost: Number.isFinite(cost)
-              ? { amount: cost, currency: 'USD' }
-              : (previous?.cost ?? null),
+            cost: cost !== null ? { amount: cost, currency: 'USD' } : (previous?.cost ?? null),
             tokens: previous?.tokens ?? null,
             ...(previous?.cache ? { cache: previous.cache } : {}),
             ...(previous?.pending ? { pending: true } : {}),
