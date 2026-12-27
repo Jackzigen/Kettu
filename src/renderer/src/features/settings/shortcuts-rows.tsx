@@ -60,7 +60,9 @@ function conflictLabel(
         ? tSettings('shortcuts.builtin.devTools')
         : conflict.builtinId === 'newBrowserTab'
           ? tSettings('shortcuts.builtin.newBrowserTab')
-          : tShell(`shortcuts.${conflict.builtinId}`)
+          : conflict.builtinId === 'safeTheme'
+            ? tSettings('shortcuts.builtin.safeTheme')
+            : tShell(`shortcuts.${conflict.builtinId}`)
   return tSettings('shortcuts.errors.conflictBuiltin', { name: builtinName })
 }
 

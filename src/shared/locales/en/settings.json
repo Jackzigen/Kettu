@@ -6893,7 +6893,8 @@
     "builtin": {
       "filesSearch": "Find file in workspace",
       "devTools": "Toggle browser DevTools",
-      "newBrowserTab": "New browser tab"
+      "newBrowserTab": "New browser tab",
+      "safeTheme": "Theme safe mode"
     },
     "errors": {
       "invalid": "That key combination cannot be used as a shortcut.",

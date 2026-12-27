@@ -810,6 +810,7 @@ export type BuiltinReservedShortcutId =
   | 'history'
   | 'devTools'
   | 'newBrowserTab'
+  | 'safeTheme'
 
 export interface BuiltinReservedShortcut {
   id: BuiltinReservedShortcutId
@@ -834,6 +835,7 @@ export function builtinReservedShortcuts(
     { id: 'forward', keys: mac ? 'Mod+]' : 'Alt+Right' },
     { id: 'history', keys: mac ? 'Mod+Y' : 'Mod+H' },
     { id: 'newBrowserTab', keys: 'Mod+T' },
+    { id: 'safeTheme', keys: 'Mod+Alt+Shift+T' },
   ]
   for (let digit = 1; digit <= 9; digit += 1) {
     items.push({ id: 'focusPane', keys: `Mod+${digit}` })

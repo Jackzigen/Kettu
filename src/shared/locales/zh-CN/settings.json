@@ -6760,7 +6760,8 @@
     "builtin": {
       "filesSearch": "在工作区中查找文件",
       "devTools": "切换浏览器开发者工具",
-      "newBrowserTab": "新建浏览器标签页"
+      "newBrowserTab": "新建浏览器标签页",
+      "safeTheme": "主题安全模式"
     },
     "errors": {
       "invalid": "该按键组合不可作为快捷键。",
