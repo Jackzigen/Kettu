@@ -124,18 +124,23 @@ export function SearchPage({
   const nothing =
     !buckets.pending && !pending && total === 0 && authors.length === 0 && !more && !moreError
   if (nothing) {
-    return searchFailedEmpty(buckets, installedMatches.total) ? (
-      <SearchFailed query={query} buckets={buckets} />
-    ) : (
-      <MarketEmpty
-        icon={Search01Icon}
-        title={t('market.search.none', { query })}
-        line={catalogOff ? t('search.localSearchedAll') : t('market.search.noneLine')}
-      >
-        <MarketButton look="main" onClick={onOpenAddGithub}>
-          {t('market.search.addGithub')}
-        </MarketButton>
-      </MarketEmpty>
+    return (
+      <>
+        {searchFailedEmpty(buckets, installedMatches.total) ? (
+          <SearchFailed query={query} buckets={buckets} />
+        ) : (
+          <MarketEmpty
+            icon={Search01Icon}
+            title={t('market.search.none', { query })}
+            line={catalogOff ? t('search.localSearchedAll') : t('market.search.noneLine')}
+          >
+            <MarketButton look="main" onClick={onOpenAddGithub}>
+              {t('market.search.addGithub')}
+            </MarketButton>
+          </MarketEmpty>
+        )}
+        {others}
+      </>
     )
   }
 
