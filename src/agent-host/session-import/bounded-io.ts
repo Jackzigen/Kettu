@@ -114,6 +114,58 @@ export function tailLines(slice: HeadTailSlice): string[] {
   return raw.filter((line) => line.trim().length > 0)
 }
 
+interface ByteLine {
+  text: string
+  start: number
+}
+
+function splitLinesWithByteSpans(content: string, baseOffset: number): ByteLine[] {
+  const lines: ByteLine[] = []
+  const newline = /\r?\n/g
+  let lineStart = 0
+  let byteOffset = baseOffset
+  let match: RegExpExecArray | null
+  while ((match = newline.exec(content)) !== null) {
+    const text = content.slice(lineStart, match.index)
+    lines.push({ text, start: byteOffset })
+    byteOffset += Buffer.byteLength(text, 'utf8') + Buffer.byteLength(match[0], 'utf8')
+    lineStart = match.index + match[0].length
+  }
+  lines.push({ text: content.slice(lineStart), start: byteOffset })
+  return lines
+}
+
+/** Head lines then tail lines, counting each source line once when the two windows overlap. */
+export function headTailLines(slice: HeadTailSlice): string[] {
+  if (slice.whole) return headLines(slice)
+  if (!slice.head) return tailLines(slice)
+  if (!slice.tail) return headLines(slice)
+
+  const head = splitLinesWithByteSpans(slice.head, 0)
+  // Bytes strictly before this offset belong to complete head lines emitted below (or dropped blanks).
+  let headEnd: number
+  if (head.length > 1) {
+    headEnd = head.pop()!.start
+  } else {
+    headEnd = Buffer.byteLength(slice.head, 'utf8')
+  }
+
+  const out: string[] = []
+  for (const line of head) {
+    if (line.text.trim().length > 0) out.push(line.text)
+  }
+
+  // Anchor tail from EOF so any broken leading UTF-8 bytes in raw[0] cancel out for later lines.
+  const tailByteLen = Buffer.byteLength(slice.tail, 'utf8')
+  const tailOffset = Math.max(0, slice.size - tailByteLen)
+  const tail = splitLinesWithByteSpans(slice.tail, tailOffset)
+  if (tail.length > 1) tail.shift()
+  for (const line of tail) {
+    if (line.start >= headEnd && line.text.trim().length > 0) out.push(line.text)
+  }
+  return out
+}
+
 /** Reads and parses a JSON file strictly read-only, refusing files larger than `maxBytes`. */
 export async function readJsonBounded(
   file: string,

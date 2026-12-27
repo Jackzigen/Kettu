@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Platform } from '@shared/platform'
 import {
+  headTailLines,
   parseTimestampMs,
   readBoundedHeadTail,
   readJsonBounded,
@@ -1316,5 +1317,22 @@ describe('bounded-io FIFO skipping and timestamp bounds', () => {
     expect(toIsoTimestamp(1e16)).toBeNull()
     expect(toIsoTimestamp(Number.NaN)).toBeNull()
     expect(toIsoTimestamp(-1)).toBeNull()
+  })
+
+  it('deduplicates overlapping head/tail lines by byte offset while keeping repeated content', async () => {
+    const file = path.join(root, 'overlap.jsonl')
+    const lines = [
+      '{"id":1,"text":"dup"}',
+      '{"id":2,"text":"dup"}',
+      '{"id":3,"text":"dup"}',
+      '{"id":3,"text":"dup"}',
+      '{"id":5,"text":"你好🌍"}',
+      '{"id":6,"text":"end"}',
+    ]
+    await writeFile(file, `${lines.join('\n')}\n`, 'utf8')
+    const size = Buffer.byteLength(`${lines.join('\n')}\n`, 'utf8')
+    const slice = await readBoundedHeadTail(file, size - 10, size - 10)
+    expect(slice?.whole).toBe(false)
+    expect(headTailLines(slice!)).toEqual(lines)
   })
 })

@@ -14,6 +14,7 @@ import {
   DEFAULT_TAIL_BYTES,
   extractBlockText,
   headLines,
+  headTailLines,
   isRecord,
   MAX_TITLE_CHARS,
   nonEmptyString,
@@ -665,8 +666,7 @@ export const cursorDiskReader: DiskSessionReader = {
         }
       }
     }
-    parseLines(headLines(slice))
-    if (!slice.whole) parseLines(tailLines(slice))
+    parseLines(headTailLines(slice))
     const firstUser = turns.find((t) => t.role === 'user')
     const lastAssistant = [...turns].reverse().find((t) => t.role === 'assistant')
     return {

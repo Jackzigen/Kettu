@@ -28,6 +28,7 @@ import {
   DEFAULT_TAIL_BYTES,
   extractBlockText,
   headLines,
+  headTailLines,
   isRecord,
   MAX_TITLE_CHARS,
   nonEmptyString,
@@ -447,8 +448,7 @@ export const claudeDiskReader: DiskSessionReader = {
       }
     }
 
-    ingest(headLines(slice))
-    if (!slice.whole) ingest(tailLines(slice))
+    ingest(headTailLines(slice))
     return buildPreviewFromTurns(turns, {
       title,
       model,
