@@ -384,15 +384,106 @@ export function parseSharingFile(raw: unknown): SharingFile | null {
   }
 }
 
+function mergeAuto(disk: AutoState | null, held: AutoState | null | undefined): AutoState | null {
+  if (held === undefined) return disk
+  if (held === null || disk === null) return held
+  const declined = [...new Set([...disk.declined, ...held.declined])].slice(-MAX_DECLINED)
+  return { ...held, declined }
+}
+
+function mergePublished(
+  disk: readonly PublishedPage[],
+  held: readonly PublishedPage[] | undefined,
+  forgotten: readonly PublishedPageRef[],
+): PublishedPage[] {
+  if (held === undefined && forgotten.length === 0) return [...disk]
+  const byId = new Map<string, PublishedPage>()
+  for (const page of disk) {
+    if (forgotten.some((ref) => samePublishedPage(page, ref))) continue
+    byId.set(page.id, page)
+  }
+  for (const page of held ?? []) {
+    byId.set(page.id, page)
+  }
+  return [...byId.values()].slice(-MAX_PUBLISHED)
+}
+
+function mergePendingCleanups(
+  disk: readonly PendingCleanup[] | undefined,
+  held: readonly PendingCleanup[] | undefined,
+  removed: ReadonlySet<string>,
+  published: readonly PublishedPage[],
+): PendingCleanup[] | undefined {
+  const publishedCloudflare = new Set(
+    published
+      .filter((page) => page.target === 'cloudflare')
+      .map((page) => `${page.accountId}:${page.ref}`),
+  )
+  const byKey = new Map<string, PendingCleanup>()
+  for (const entry of disk ?? []) {
+    const key = `${entry.accountId}:${entry.ref}`
+    if (removed.has(key) || publishedCloudflare.has(key)) continue
+    byKey.set(key, entry)
+  }
+  for (const entry of held ?? []) {
+    const key = `${entry.accountId}:${entry.ref}`
+    if (publishedCloudflare.has(key)) continue
+    byKey.set(key, entry)
+  }
+  const merged = [...byKey.values()].slice(-MAX_PENDING_CLEANUPS)
+  return merged.length > 0 ? merged : undefined
+}
+
+function mergeUnanswered(
+  disk: readonly UnansweredPublish[] | undefined,
+  held: readonly UnansweredPublish[] | undefined,
+  dropped: ReadonlySet<string>,
+  published: readonly PublishedPage[],
+): UnansweredPublish[] | undefined {
+  const publishedIds = new Set(published.map((page) => page.id))
+  const byId = new Map<string, UnansweredPublish>()
+  for (const entry of disk ?? []) {
+    if (dropped.has(entry.publishId) || publishedIds.has(entry.id)) continue
+    byId.set(entry.id, entry)
+  }
+  for (const entry of held ?? []) {
+    if (publishedIds.has(entry.id)) continue
+    byId.set(entry.id, entry)
+  }
+  const merged = [...byId.values()].slice(-MAX_UNANSWERED)
+  return merged.length > 0 ? merged : undefined
+}
+
 /**
  * Owns `published-artifacts.json`. The token is encrypted before it reaches the file and decrypted
  * only when main needs it for a request.
  */
+class SharingWriter extends JsonFileWriter {
+  private onRelease: (() => void) | null = null
+
+  setOnRelease(callback: () => void): void {
+    this.onRelease = callback
+  }
+
+  override release(): void {
+    super.release()
+    const callback = this.onRelease
+    this.onRelease = null
+    callback?.()
+  }
+}
+
 export class SharingStore {
+  private held = false
+  private heldUpdates: Partial<SharingFile> = {}
+  private heldForgotten: PublishedPageRef[] = []
+  private heldRemovedCleanups = new Set<string>()
+  private heldDroppedUnanswered = new Set<string>()
+
   private constructor(
     private state: SharingFile,
     private readonly cipher: TokenCipher,
-    private readonly writer: JsonFileWriter,
+    private readonly writer: SharingWriter,
   ) {}
 
   static async load(userDataPath: string, cipher: TokenCipher): Promise<SharingStore> {
@@ -411,14 +502,16 @@ export class SharingStore {
         log.error('Could not move the invalid published-artifacts.json aside', error)
       }
     }
-    const writer = new JsonFileWriter(path, log)
+    const writer = new SharingWriter(path, log)
     const store = new SharingStore(state, cipher, writer)
     if (read.kind === 'failed') {
+      store.held = true
+      writer.setOnRelease(() => store.releaseHeld())
       holdUnread(path, read.reason, {
         writer,
         log,
         take: (value) => {
-          store.state = parseSharingFile(value) ?? store.state
+          store.mergeReloaded(value)
         },
       })
     }
@@ -443,10 +536,9 @@ export class SharingStore {
     plainText: boolean,
   ): Promise<void> {
     const encrypted = await this.cipher.encrypt(token)
-    this.state = {
-      ...this.state,
-      account: { accountId, subdomain, token: encrypted, plainText },
-    }
+    const account: StoredAccount = { accountId, subdomain, token: encrypted, plainText }
+    this.state = { ...this.state, account }
+    if (this.held) this.heldUpdates = { ...this.heldUpdates, account }
     this.save()
   }
 
@@ -454,6 +546,7 @@ export class SharingStore {
   removeAccount(): void {
     if (!this.state.account) return
     this.state = { ...this.state, account: null }
+    if (this.held) this.heldUpdates = { ...this.heldUpdates, account: null }
     this.save()
   }
 
@@ -467,6 +560,7 @@ export class SharingStore {
 
   setAuto(auto: AutoState): void {
     this.state = { ...this.state, auto }
+    if (this.held) this.heldUpdates = { ...this.heldUpdates, auto }
     this.save()
   }
 
@@ -497,7 +591,12 @@ export class SharingStore {
     const rest = this.pendingCleanups().filter(
       (item) => !(item.accountId === entry.accountId && item.ref === entry.ref),
     )
-    this.state = { ...this.state, pendingCleanups: [...rest, entry] }
+    const pendingCleanups = [...rest, entry]
+    this.state = { ...this.state, pendingCleanups }
+    if (this.held) {
+      this.heldRemovedCleanups.delete(`${entry.accountId}:${entry.ref}`)
+      this.heldUpdates = { ...this.heldUpdates, pendingCleanups }
+    }
     this.save()
   }
 
@@ -506,7 +605,12 @@ export class SharingStore {
     const existing = this.pendingCleanups()
     const next = existing.filter((item) => !(item.accountId === accountId && item.ref === ref))
     if (next.length === existing.length) return
-    this.state = { ...this.state, pendingCleanups: next.length > 0 ? next : undefined }
+    const pendingCleanups = next.length > 0 ? next : undefined
+    this.state = { ...this.state, pendingCleanups }
+    if (this.held) {
+      this.heldRemovedCleanups.add(`${accountId}:${ref}`)
+      this.heldUpdates = { ...this.heldUpdates, pendingCleanups }
+    }
     this.save()
   }
 
@@ -517,7 +621,12 @@ export class SharingStore {
   /** Keeps a first publish that is about to be sent, in place of an earlier one of its artifact. */
   setUnanswered(entry: UnansweredPublish): void {
     const rest = this.unanswered().filter((item) => item.id !== entry.id)
-    this.state = { ...this.state, unanswered: [...rest, entry] }
+    const unanswered = [...rest, entry]
+    this.state = { ...this.state, unanswered }
+    if (this.held) {
+      this.heldDroppedUnanswered.delete(entry.publishId)
+      this.heldUpdates = { ...this.heldUpdates, unanswered }
+    }
     this.save()
   }
 
@@ -525,13 +634,18 @@ export class SharingStore {
   dropUnanswered(publishId: string): void {
     const rest = this.unanswered().filter((item) => item.publishId !== publishId)
     if (rest.length === this.unanswered().length) return
-    this.state = { ...this.state, unanswered: rest.length > 0 ? rest : undefined }
+    const unanswered = rest.length > 0 ? rest : undefined
+    this.state = { ...this.state, unanswered }
+    if (this.held) {
+      this.heldDroppedUnanswered.add(publishId)
+      this.heldUpdates = { ...this.heldUpdates, unanswered }
+    }
     this.save()
   }
 
   /** Adds a page, or replaces the entry of the same artifact. */
   put(page: PublishedPage): void {
-    const published = this.state.published.filter((entry) => entry.id !== page.id)
+    const published = [...this.state.published.filter((entry) => entry.id !== page.id), page]
     const existingPending = this.state.pendingCleanups ?? []
     const nextPending =
       page.target === 'cloudflare'
@@ -540,12 +654,24 @@ export class SharingStore {
           )
         : existingPending
     // Its page is known now.
-    const unanswered = this.unanswered().filter((entry) => entry.id !== page.id)
+    const nextUnanswered = this.unanswered().filter((entry) => entry.id !== page.id)
+    const pendingCleanups = nextPending.length > 0 ? nextPending : undefined
+    const unanswered = nextUnanswered.length > 0 ? nextUnanswered : undefined
     this.state = {
       ...this.state,
-      published: [...published, page],
-      pendingCleanups: nextPending.length > 0 ? nextPending : undefined,
-      unanswered: unanswered.length > 0 ? unanswered : undefined,
+      published,
+      pendingCleanups,
+      unanswered,
+    }
+    if (this.held) {
+      this.heldForgotten = this.heldForgotten.filter((ref) => ref.id !== page.id)
+      const updates: Partial<SharingFile> = { ...this.heldUpdates, published }
+      if (page.target === 'cloudflare') {
+        this.heldRemovedCleanups.add(`${page.accountId}:${page.ref}`)
+        if ('pendingCleanups' in this.heldUpdates) updates.pendingCleanups = pendingCleanups
+      }
+      if ('unanswered' in this.heldUpdates) updates.unanswered = unanswered
+      this.heldUpdates = updates
     }
     this.save()
   }
@@ -577,12 +703,58 @@ export class SharingStore {
     if (!current || !samePublishedPage(current, expected)) return false
     const published = this.state.published.filter((page) => page.id !== expected.id)
     this.state = { ...this.state, published }
+    if (this.held) {
+      this.heldForgotten.push(expected)
+      this.heldUpdates = { ...this.heldUpdates, published }
+    }
     this.save()
     return true
   }
 
   flush(options?: JsonFileFlushOptions): Promise<void> {
     return this.writer.flush(options)
+  }
+
+  private mergeReloaded(value: unknown): void {
+    const disk = parseSharingFile(value)
+    if (!disk) return
+    const published = mergePublished(disk.published, this.heldUpdates.published, this.heldForgotten)
+    const pendingCleanups = mergePendingCleanups(
+      disk.pendingCleanups,
+      this.heldUpdates.pendingCleanups,
+      this.heldRemovedCleanups,
+      published,
+    )
+    const unanswered = mergeUnanswered(
+      disk.unanswered,
+      this.heldUpdates.unanswered,
+      this.heldDroppedUnanswered,
+      published,
+    )
+    this.state = {
+      version: VERSION,
+      account: this.heldUpdates.account !== undefined ? this.heldUpdates.account : disk.account,
+      published,
+      auto: mergeAuto(disk.auto, this.heldUpdates.auto),
+      ...(pendingCleanups ? { pendingCleanups } : {}),
+      ...(unanswered ? { unanswered } : {}),
+    }
+  }
+
+  private releaseHeld(): void {
+    const hasHeldUpdates =
+      Object.keys(this.heldUpdates).length > 0 ||
+      this.heldForgotten.length > 0 ||
+      this.heldRemovedCleanups.size > 0 ||
+      this.heldDroppedUnanswered.size > 0
+    this.held = false
+    this.heldUpdates = {}
+    this.heldForgotten = []
+    this.heldRemovedCleanups.clear()
+    this.heldDroppedUnanswered.clear()
+    if (hasHeldUpdates) {
+      this.save()
+    }
   }
 
   private save(): void {
