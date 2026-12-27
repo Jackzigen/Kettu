@@ -326,6 +326,7 @@ export function useBranchNavigatorState(
 interface CachedPlanLookup {
   plan: PlanEntry | null
   ownTurn: boolean
+  sawUser: boolean
 }
 
 const planLookupCache = new WeakMap<ThreadState, CachedPlanLookup>()
@@ -346,7 +347,7 @@ function lookupSessionPlan(state: ThreadState): CachedPlanLookup {
     }
     if (entry.kind === 'user' && !entry.steered) sawUserBeforePlan = true
   }
-  const result = { plan, ownTurn }
+  const result = { plan, ownTurn, sawUser: sawUserBeforePlan }
   planLookupCache.set(state, result)
   return result
 }
@@ -382,8 +383,12 @@ export function useSessionPlanState(
   // A prompt after the plan started a turn the plan is no part of.
   const ownTurn = useThreadsStore((s) => {
     if (!enabled) return false
-    const state = s.replicas[sessionId]?.state
-    return state ? lookupSessionPlan(state).ownTurn : false
+    const replica = s.replicas[sessionId]
+    const state = replica?.state
+    if (!state) return false
+    const lookup = lookupSessionPlan(state)
+    if (lookup.plan) return lookup.ownTurn
+    return replica.plan !== null && !lookup.sawUser
   })
   const waitingBackground = useThreadsStore(
     (s) => enabled && s.replicas[sessionId]?.state?.session.waitingBackground === true,
