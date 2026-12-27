@@ -7,6 +7,8 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type Ref,
 } from 'react'
@@ -43,6 +45,10 @@ const ANCHOR_TABS: readonly MarketplaceTab[] = ['all', 'installed', 'published']
 
 /** The places in their order, with the word each has in the row. */
 const PLACES: readonly ('all' | SortableMarketCategory)[] = ['all', ...KIND_ORDER]
+
+/** Pixels a wheel that counts in lines moves the tab row by for each line. */
+const WHEEL_LINE_PX = 16
+const DRAG_THRESHOLD_PX = 5
 
 function syncNavFade(row: HTMLElement): void {
   const left = row.scrollLeft > 1
@@ -87,6 +93,13 @@ export function MarketNav({
   const phone = usePhoneWindow()
   const input = useRef<HTMLInputElement>(null)
   const nav = useRef<HTMLElement>(null)
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startScrollLeft: number
+    active: boolean
+  } | null>(null)
+  const draggedRef = useRef(false)
   // Where the row has no room for the field, a click on its mark puts it over the places.
   const [finding, setFinding] = useState(false)
   // Anchor tabs whose text is currently hidden by container queries need a hover tooltip.
@@ -139,16 +152,84 @@ export function MarketNav({
       )
     }
     const onScroll = () => syncNavFade(row)
+    // A plain mouse wheel only turns up and down; mirror use-tab-row so hidden tabs stay reachable.
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+      if (row.scrollWidth <= row.clientWidth) return
+      event.preventDefault()
+      row.scrollLeft +=
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * WHEEL_LINE_PX : event.deltaY
+    }
     sync()
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null
     observer?.observe(row)
     if (row.parentElement) observer?.observe(row.parentElement)
     row.addEventListener('scroll', onScroll, { passive: true })
+    row.addEventListener('wheel', onWheel, { passive: false })
     return () => {
       observer?.disconnect()
       row.removeEventListener('scroll', onScroll)
+      row.removeEventListener('wheel', onWheel)
     }
   }, [i18n.language, ready, showPublishing, installedNeeds, publishNeeds])
+
+  const handleNavPointerDown = (event: PointerEvent<HTMLElement>) => {
+    const row = nav.current
+    draggedRef.current = false
+    if (!row || event.pointerType !== 'mouse' || event.button !== 0) return
+    if (row.scrollWidth <= row.clientWidth) return
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startScrollLeft: row.scrollLeft,
+      active: false,
+    }
+  }
+
+  const handleNavPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const drag = dragRef.current
+    const row = nav.current
+    if (!drag || !row || drag.pointerId !== event.pointerId) return
+    const deltaX = event.clientX - drag.startX
+    if (!drag.active) {
+      if (Math.abs(deltaX) <= DRAG_THRESHOLD_PX) return
+      drag.active = true
+      draggedRef.current = true
+      row.dataset.dragging = ''
+      try {
+        row.setPointerCapture(event.pointerId)
+      } catch {
+        // Ignore if pointer capture is unavailable.
+      }
+    }
+    row.scrollLeft = drag.startScrollLeft - deltaX
+  }
+
+  const handleNavPointerEnd = (event: PointerEvent<HTMLElement>) => {
+    const drag = dragRef.current
+    const row = nav.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (drag.active && row) {
+      delete row.dataset.dragging
+      if (row.hasPointerCapture(event.pointerId)) {
+        try {
+          row.releasePointerCapture(event.pointerId)
+        } catch {
+          // Ignore release failures when pointer already ended.
+        }
+      }
+    }
+    dragRef.current = null
+  }
+
+  const handleNavClickCapture = (event: MouseEvent<HTMLElement>) => {
+    if (!draggedRef.current) return
+    draggedRef.current = false
+    if (event.detail > 0) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }
 
   // In a narrow window the places scroll; keep the current one in sight on both sides.
   useEffect(() => {
@@ -227,7 +308,17 @@ export function MarketNav({
         <Icon icon={pageIcon('marketplace')} size={16} />
         <span>{t('page.title')}</span>
       </span>
-      <nav ref={navRef} className="mkt-nav" aria-label={t('page.title')}>
+      <nav
+        ref={navRef}
+        className="mkt-nav"
+        aria-label={t('page.title')}
+        onPointerDown={handleNavPointerDown}
+        onPointerMove={handleNavPointerMove}
+        onPointerUp={handleNavPointerEnd}
+        onPointerCancel={handleNavPointerEnd}
+        onLostPointerCapture={handleNavPointerEnd}
+        onClickCapture={handleNavClickCapture}
+      >
         {PLACES.map((tab) =>
           tab === 'all' ? place(tab, { icon: DiscoverCircleIcon }) : place(tab),
         )}

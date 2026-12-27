@@ -78,6 +78,15 @@
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  scroll-padding-inline: 16px;
+}
+.mkt-nav[data-fade] {
+  -webkit-app-region: no-drag;
+}
+.mkt-nav[data-dragging],
+.mkt-nav[data-dragging] button {
+  cursor: grabbing;
+  user-select: none;
 }
 .mkt-nav[data-fade='right'] {
   mask-image: linear-gradient(90deg, black calc(100% - 16px), transparent);

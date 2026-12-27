@@ -6,7 +6,7 @@
   gap: var(--space-4);
   margin-bottom: var(--space-5);
 }
-:is(.kettu-settings, .kettu-sd) .k-updates-head > .ui-as-head {
+:is(.kettu-settings, .kettu-sd) .k-updates-head > :is(.ui-as-head, .k-page-head) {
   flex: 1 1 0;
   min-width: 0;
   margin-bottom: 0;
@@ -14,6 +14,7 @@
 :is(.kettu-settings, .kettu-sd) .k-updates-head__actions {
   display: inline-flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding-top: 2px;
@@ -114,11 +115,17 @@
   font-weight: 560;
   line-height: calc(20px * var(--ui-scale));
 }
+:is(.kettu-settings, .kettu-sd) .k-fleet-card .k-row-title {
+  flex-wrap: wrap;
+}
 :is(.kettu-settings, .kettu-sd) .k-fleet-actions {
   display: inline-flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
+  max-width: 100%;
 }
 :is(.kettu-settings, .kettu-sd) .k-fleet-group-head {
   display: flex;
@@ -155,9 +162,11 @@
   min-width: 0;
 }
 :is(.kettu-settings, .kettu-sd) .k-fleet-node-title {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px var(--space-2);
+  min-width: 0;
   max-width: 100%;
 }
 :is(.kettu-settings, .kettu-sd) .k-fleet-node-title > .k-dot {
@@ -222,7 +231,10 @@
   white-space: nowrap;
 }
 :is(.kettu-settings, .kettu-sd) .k-fleet-ver {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
@@ -389,6 +401,47 @@
   font-size: var(--text-caption);
   color: var(--text-secondary);
   cursor: pointer;
+}
+
+/* Narrow settings panes (including the 640px minimum desktop window): stack the hero header
+   and move row actions beneath labels so descriptions and version strings never squeeze or overlap. */
+@container ui-as-main (max-width: 600px) {
+  :is(.kettu-settings, .kettu-sd) .k-updates-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+  :is(.kettu-settings, .kettu-sd) .k-updates-head > :is(.ui-as-head, .k-page-head) {
+    flex: none;
+  }
+  :is(.kettu-settings, .kettu-sd) .k-updates-head__actions {
+    padding-top: 0;
+  }
+  :is(.kettu-settings, .kettu-sd) .k-fleet-card .k-line {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  :is(.kettu-settings, .kettu-sd) .k-fleet-card .k-line > .ui-sg-control {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  :is(.kettu-settings, .kettu-sd) .k-fleet-node-line {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  :is(.kettu-settings, .kettu-sd) .k-fleet-item {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  :is(.kettu-settings, .kettu-sd) .k-fleet-item > .k-fleet-node-label {
+    flex: 1 1 0;
+  }
+  :is(.kettu-settings, .kettu-sd) .k-fleet-item > .k-fleet-actions {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+  }
 }
 
 /* Reduce motion: stop Settings modal, tab entrance, disclosure, and control motion for both OS
