@@ -38,6 +38,7 @@ import { CopyWorkSessionDialog } from '@renderer/features/bots/copy-work-session
 import { openBotChat } from '@renderer/features/bots/open-bot-chat'
 import { revealBotRequest } from '@renderer/features/bots/reveal-request'
 import { Glyph } from '@renderer/features/shell/glyph'
+import { useThemeLayout } from '@renderer/features/theme-components/hooks'
 import { botWorkExecutionLevel, findBotWorkRequest } from '@renderer/lib/bot-ui-state'
 import { basename } from '@renderer/lib/format'
 import { botRequestHost, errorMessage, host } from '@renderer/lib/host'
@@ -138,6 +139,9 @@ export function BotWorkBar({ summary }: { summary: SessionSummary }) {
   const [stopping, setStopping] = useState(false)
   const [promoting, setPromoting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The foot is the only place `error` renders; when the theme hides composer.foot, the bar
+  // draws the alert itself so RPC failures never go unseen.
+  const footHidden = useThemeLayout('composer.foot')?.show === false
   const [copyOpen, setCopyOpen] = useState(false)
   const [mode, setMode] = useState<BotWorkBarMode>('expanded')
   const barRef = useRef<HTMLDivElement>(null)
@@ -575,6 +579,11 @@ export function BotWorkBar({ summary }: { summary: SessionSummary }) {
           ran={ran}
           readOnly
         />
+        {footHidden && error && (
+          <p className="kettu-tray__error" role="alert" title={error}>
+            {error}
+          </p>
+        )}
       </div>
       <CopyWorkSessionDialog
         open={copyOpen}
