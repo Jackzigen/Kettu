@@ -96,7 +96,9 @@ export function MathBlock({ tex, isIncomplete }: { tex: string; isIncomplete: bo
   const source = tex.replace(/\n$/, '')
   return (
     <div data-math-block="" data-tex={source} className="group/math">
-      {isIncomplete ? <code>{source}</code> : <Formula tex={source} display />}
+      <div className="math-scroll">
+        {isIncomplete ? <code>{source}</code> : <Formula tex={source} display />}
+      </div>
       <span className="math-copy">
         <BlockCopy text={source} label={t('block.copyLatex')} />
       </span>

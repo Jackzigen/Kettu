@@ -1819,24 +1819,43 @@ html[data-window-translucent] .ui-as-side {
     margin-top: 0.6667em;
   }
   /* The number has a column of its own, so a formula wider than the reply scrolls sideways with
-     its number after it instead of running under it. */
+     its number after it instead of running under it. The outer block stays non-scrolling so Copy
+     LaTeX stays pinned to the visible corner. */
   & [data-math-block] {
     position: relative;
     counter-increment: equation;
-    display: grid;
-    grid-template-columns: minmax(calc(38px * var(--ui-scale)), 1fr) auto minmax(
-        calc(38px * var(--ui-scale)),
-        1fr
-      );
-    align-items: center;
-    overflow-x: auto;
     border-radius: var(--radius-code);
     background: var(--bg-subtle);
-    padding: 17px 14px;
     color: var(--text-primary);
     text-align: center;
-    & > * {
-      grid-column: var(--formula-column, 2);
+    & > .math-scroll {
+      display: grid;
+      grid-template-columns: minmax(calc(38px * var(--ui-scale)), 1fr) auto minmax(
+          calc(38px * var(--ui-scale)),
+          1fr
+        );
+      align-items: center;
+      overflow-x: auto;
+      border-radius: inherit;
+      padding: 17px 14px;
+      & > * {
+        grid-column: var(--formula-column, 2);
+      }
+      &::after {
+        content: '(' counter(equation) ')';
+        grid-row: 1;
+        grid-column: 3;
+        justify-self: end;
+        color: var(--text-tertiary);
+        font-family: var(--font-sans);
+        font-size: var(--ui-size);
+        font-variant-numeric: tabular-nums;
+      }
+      & > code {
+        font-family: var(--font-mono);
+        font-size: calc(0.8667em + var(--code-size-offset));
+        white-space: pre-wrap;
+      }
     }
     & .katex-display {
       margin: 0;
@@ -1844,28 +1863,13 @@ html[data-window-translucent] .ui-as-side {
     & .katex-display > .katex {
       font-size: 1.27em;
     }
-    &::after {
-      content: '(' counter(equation) ')';
-      grid-row: 1;
-      grid-column: 3;
-      justify-self: end;
-      color: var(--text-tertiary);
-      font-family: var(--font-sans);
-      font-size: var(--ui-size);
-      font-variant-numeric: tabular-nums;
-    }
-    & > code {
-      font-family: var(--font-mono);
-      font-size: calc(0.8667em + var(--code-size-offset));
-      white-space: pre-wrap;
-    }
   }
   /* Formulas with an explicit \tag{...} or numbered environment supply their own label: drop the
      auto equation counter and lay out .tag in-flow so wide equations never collide with it. */
   & [data-math-block][data-math-tagged] {
     counter-increment: none;
     --formula-column: 1 / -1;
-    &::after {
+    & > .math-scroll::after {
       content: none;
     }
     & .katex-display:not(.leqno) > .katex > .katex-html[data-has-tag] {
@@ -1887,9 +1891,6 @@ html[data-window-translucent] .ui-as-side {
       text-align: right;
     }
   }
-  & [data-math-block] > .math-copy {
-    grid-column: 2;
-  }
   & .math-copy {
     position: absolute;
     top: 4px;
@@ -1902,7 +1903,7 @@ html[data-window-translucent] .ui-as-side {
   & [data-math-block]:is(:hover, :focus-within) .math-copy {
     opacity: 1;
   }
-  & [data-math-block]:is(:hover, :focus-within)::after {
+  & [data-math-block]:is(:hover, :focus-within) > .math-scroll::after {
     opacity: 0;
   }
   & [data-math-error] {

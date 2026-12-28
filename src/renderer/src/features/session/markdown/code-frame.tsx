@@ -149,7 +149,9 @@ function ReplyCommand({ sessionId, ...props }: BlockProps & { sessionId: string 
 function MathSource({ tex }: { tex: string }) {
   return (
     <div data-math-block="">
-      <code>{tex.replace(/\n$/, '')}</code>
+      <div className="math-scroll">
+        <code>{tex.replace(/\n$/, '')}</code>
+      </div>
     </div>
   )
 }
