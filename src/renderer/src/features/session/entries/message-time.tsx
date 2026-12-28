@@ -80,10 +80,15 @@ export function MessageTime({
 
   if (!Number.isFinite(at)) return null
 
+  // Finite timestamps beyond the ECMAScript Date range make toISOString throw a RangeError,
+  // which would take the whole message row down with it.
+  const date = new Date(at)
+  if (!Number.isFinite(date.getTime())) return null
+
   const raw = format === 'medium' ? mediumAgo(at, now) : longAgo(at, now)
   const relative = capitalize ? raw.charAt(0).toLocaleUpperCase(i18n.language) + raw.slice(1) : raw
   const exact = fullTime(at)
-  const iso = new Date(at).toISOString()
+  const iso = date.toISOString()
 
   return (
     <Tooltip open={open} onOpenChange={handleOpenChange}>
