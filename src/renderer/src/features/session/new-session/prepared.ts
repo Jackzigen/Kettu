@@ -106,6 +106,15 @@ function clearRefused(hostId: string | null, agentId: AgentId): void {
   }
 }
 
+// One-off `remember: false` markers die with the draft that set them, so a later draft restored
+// without a new set never re-sends `remember: false` for a value it merely happens to match.
+function clearNonRememberedOptions(hostId: string | null, agentId: AgentId): void {
+  const prefix = `${agentKey(hostId, agentId)}\0`
+  for (const key of nonRememberedOptions.keys()) {
+    if (key.startsWith(prefix)) nonRememberedOptions.delete(key)
+  }
+}
+
 function markTouchedOption(hostId: string | null, agentId: AgentId, optionId: string): void {
   const key = agentKey(hostId, agentId)
   let ids = touchedDraftOptions.get(key)
@@ -126,6 +135,7 @@ function unmarkTouchedOption(hostId: string | null, agentId: AgentId, optionId: 
 
 function clearTouchedOptions(hostId: string | null, agentId: AgentId): void {
   touchedDraftOptions.delete(agentKey(hostId, agentId))
+  clearNonRememberedOptions(hostId, agentId)
 }
 
 function clearTouchedModeOptions(
@@ -412,6 +422,7 @@ function discard(sessionId: string): void {
 export function discardPrepared(options?: { keepMode?: boolean }): void {
   prepareToken += 1
   const current = useAgentOptionsStore.getState().prepared
+  if (current) clearNonRememberedOptions(current.hostId, current.agentId)
   keepDraftOptions(current, options?.keepMode ?? true)
   setPrepared(null)
   if (current?.summary) discard(current.summary.id)
@@ -898,7 +909,9 @@ export function hostRestarted(hostId: string | null = null): void {
   // Only the host New session's folder is on lost the prepared session.
   if ((target?.hostId ?? null) !== hostId) return
   prepareToken += 1
-  keepDraftOptions(useAgentOptionsStore.getState().prepared)
+  const current = useAgentOptionsStore.getState().prepared
+  if (current) clearNonRememberedOptions(current.hostId, current.agentId)
+  keepDraftOptions(current)
   setPrepared(null)
   discarded.clear()
   if (shown && target && !idle && !useViewStore.getState().settings.open) void prepare(target)
