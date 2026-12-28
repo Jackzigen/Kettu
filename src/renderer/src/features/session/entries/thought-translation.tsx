@@ -43,7 +43,6 @@ function useThoughtTranslationState({
   sessionId,
   entryId,
   markdown,
-  streaming,
   requester,
 }: ThoughtTranslationActionProps) {
   const { t, i18n } = useTranslation(['session', 'common'])
@@ -55,7 +54,9 @@ function useThoughtTranslationState({
   const setView = useThoughtTranslationsStore((s) => s.setView)
 
   const hasText = markdown.trim() !== ''
-  const canTranslate = hasText && !streaming
+  // 流式中也允许手动翻译当前已显示的文字：record 以 sourceText 入键，追加文字后键不再命中，
+  // 卡片自然回到未翻译态，不产生过期译文。
+  const canTranslate = hasText
   const showingTranslation =
     canTranslate &&
     record.status === 'translated' &&
