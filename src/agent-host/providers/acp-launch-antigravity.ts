@@ -63,7 +63,16 @@ const SIGN_IN_FILES: readonly string[] = [
 /** The folder agy keeps its own files in for the account the session runs for. */
 function geminiFolder(user: ProviderUserContext): string {
   const paths = user.platform === 'win32' ? path.win32 : path.posix
-  return paths.join(user.configDir ?? user.home, '.gemini')
+  const base = user.configDir
+  if (!base) return paths.join(user.home, '.gemini')
+  // Default agent configDir is already `<home>/.gemini/antigravity-cli`; avoid double-nesting `.gemini`.
+  const name = paths.basename(base)
+  if (name === '.gemini') return base
+  if (name === CLI_FOLDER) {
+    const parent = paths.dirname(base)
+    if (paths.basename(parent) === '.gemini') return parent
+  }
+  return paths.join(base, '.gemini')
 }
 
 /**
