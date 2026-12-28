@@ -100,19 +100,23 @@ export function ValuePicker({
     min: compactLabel(spec.unit, spec.min),
     max: compactLabel(spec.unit, spec.max),
   })
+  const validTyped = typed !== null && inCompactRange(spec, typed)
   const items: ValueChoice[] =
     text === ''
       ? choices
-      : matchesAuto
-        ? [{ key: AUTO_KEY, label: auto, value: null }]
-        : typed !== null && inCompactRange(spec, typed)
-          ? [
-              {
-                key: `typed${typed}`,
-                label: t('agents.autoCompact.use', { value: compactLabel(spec.unit, typed) }),
-                value: typed,
-              },
-            ]
+      : validTyped
+        ? [
+            {
+              key: `typed${typed}`,
+              label: t('agents.autoCompact.use', { value: compactLabel(spec.unit, typed) }),
+              value: typed,
+            },
+            // Keep a matched Auto entry selectable: translations may share characters with
+            // what the user typed, so a valid number must not hide the Auto choice.
+            ...(matchesAuto ? [{ key: AUTO_KEY, label: auto, value: null }] : []),
+          ]
+        : matchesAuto
+          ? [{ key: AUTO_KEY, label: auto, value: null }]
           : [{ key: 'invalid', label: range, value: undefined, disabled: true }]
 
   return (
