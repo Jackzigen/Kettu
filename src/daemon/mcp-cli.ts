@@ -43,6 +43,14 @@ export function externalMcpReport(
   }
   lines.push(`Tools exposed: ${status.toolCount} (active connections: ${status.activeConnections})`)
   if (!status.enabled) {
+    if (status.httpEnabled || status.configuredPort !== 0) {
+      const portMode = status.configuredPort === 0 ? 'auto' : String(status.configuredPort)
+      lines.push(
+        status.httpEnabled
+          ? `Local HTTP: on (configured port: ${portMode}) — saved while External Kettu MCP is off; takes effect when you run \`kettu mcp on\`.`
+          : `Local HTTP: off (configured port: ${portMode}, saved while External Kettu MCP is off)`,
+      )
+    }
     lines.push('Run `kettu mcp on` to enable external local agents to connect.')
     return `${lines.join('\n')}\n`
   }
@@ -85,6 +93,16 @@ export async function runExternalMcpCommand(
         ? await client.call('mcp.external.set', command.patch)
         : await client.call('mcp.external.rotateToken', undefined)
   io.write(externalMcpReport(status, io.platform))
+  if (
+    command.kind === 'mcp-set' &&
+    !status.enabled &&
+    !status.pending &&
+    (command.patch.httpEnabled === true || command.patch.port !== undefined)
+  ) {
+    io.write(
+      'Saved; External Kettu MCP is still off, so this setting stays pending until you run `kettu mcp on`.\n',
+    )
+  }
   if (
     command.kind !== 'mcp-status' &&
     status.enabled &&
