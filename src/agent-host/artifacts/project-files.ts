@@ -33,6 +33,8 @@ export interface SyncedFile {
   at: number
   /** Folder under the Markdown file's parent holding its pictures, e.g. `images/plan`. */
   imagesDir?: string
+  /** Last stamp Kettu wrote for each synced picture, keyed by project-relative path. */
+  pictureStamps?: Record<string, FileStamp>
 }
 
 /** How a CSV file was written, so saving it back changes only its cells. */
@@ -86,6 +88,48 @@ const FREE_NAMES = 50
 const ARTIFACT_ID = /^art_[0-9A-HJKMNP-TV-Z]{26}$/
 const IMAGES_FOLDER_MAX_CHARS = 64
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
+function isRelativePicturePath(value: string): boolean {
+  if (value.length === 0 || value.length > 512 || value.includes('\0')) return false
+  if (value.startsWith('/') || value.startsWith('\\') || /^[A-Za-z]:/.test(value)) return false
+  const segments = value.split('/')
+  if (segments.some((s) => s === '' || s === '.' || s === '..' || s.includes('\\'))) return false
+  if (segments.some((s) => s.toLowerCase() === '.git')) return false
+  return true
+}
+
+function parsePictureStamps(value: unknown): Record<string, FileStamp> | undefined {
+  if (!isRecord(value)) return undefined
+  const stamps: Record<string, FileStamp> = {}
+  let count = 0
+  for (const [key, stamp] of Object.entries(value)) {
+    if (!isRelativePicturePath(key) || !isStamp(stamp)) continue
+    stamps[key] = { mtime: stamp.mtime, size: stamp.size }
+    count += 1
+  }
+  return count > 0 ? stamps : undefined
+}
+
+function samePictureStamps(
+  a: Record<string, FileStamp> | undefined,
+  b: Record<string, FileStamp> | undefined,
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((key) => {
+    const left = a[key]
+    const right = b[key]
+    return left !== undefined && right !== undefined && sameStamp(left, right)
+  })
+}
+
+class SyncedPictureConflictError extends HostError {
+  constructor(relative: string) {
+    super('conflict', `${relative} changed outside Kettu since it was synced`)
+  }
+}
 
 function isNotFound(error: unknown): boolean {
   if (error instanceof HostError) return error.code === 'not_found'
@@ -183,10 +227,12 @@ export function parseProjectFilesData(data: Record<string, unknown>): ProjectFil
     if (typeof file !== 'string' || projectFileProblem(file) !== null) continue
     if (!isTime(at)) continue
     const imagesDir = normalizeImagesDir(value.imagesDir)
+    const pictureStamps = parsePictureStamps(value.pictureStamps)
     synced[id] = {
       path: normalizeProjectFile(file),
       at,
       ...(imagesDir ? { imagesDir } : {}),
+      ...(pictureStamps ? { pictureStamps } : {}),
     }
   }
   const office: Record<string, OfficeLink> = {}
@@ -487,12 +533,12 @@ export class ArtifactProjectFiles {
       await this.queue(input.id, async () => {
         const existing = this.data.synced[input.id]
         const knownImagesDir = existing?.path === file ? existing.imagesDir : undefined
-        const imagesDir = await this.writeVersion(found, file, input.replace, {
+        const written = await this.writeVersion(found, file, input.replace, {
           knownImagesDir,
           allowExistingImages: input.replace,
         })
         if (input.sync && this.generationOf(input.id) === gen) {
-          await this.keep(input.id, file, imagesDir)
+          await this.keep(input.id, file, written?.imagesDir, written?.pictureStamps)
           const cursor = this.cursorFor(this.docCursor, input.id, file)
           cursor.synced = Math.max(cursor.synced, found.version.version)
           cursor.notified = Math.max(cursor.notified, found.version.version)
@@ -529,9 +575,9 @@ export class ArtifactProjectFiles {
         const file = nthName(first, n)
         try {
           await this.queue(id, async () => {
-            const imagesDir = await this.writeVersion(found, file, false)
+            const written = await this.writeVersion(found, file, false)
             if (this.generationOf(id) === gen) {
-              await this.keep(id, file, imagesDir)
+              await this.keep(id, file, written?.imagesDir, written?.pictureStamps)
               const cursor = this.cursorFor(this.docCursor, id, file)
               cursor.synced = Math.max(cursor.synced, found.version.version)
               cursor.notified = Math.max(cursor.notified, found.version.version)
@@ -661,16 +707,17 @@ export class ArtifactProjectFiles {
         const found = await this.deps.read(id, version)
         if (this.generationOf(id) !== gen) return
         if (found.type?.name !== 'document') return
-        const imagesDir = await this.writeVersion(found, kept.path, true, {
+        const written = await this.writeVersion(found, kept.path, true, {
           knownImagesDir: kept.imagesDir,
+          knownPictureStamps: kept.pictureStamps,
           allowExistingImages: false,
           shouldWrite: () =>
             this.generationOf(id) === gen && this.data.synced[id]?.path === targetPath,
         })
         if (this.generationOf(id) === gen && this.data.synced[id]?.path === targetPath) {
           current.synced = Math.max(current.synced, found.version.version)
-          if (imagesDir && this.data.synced[id]?.imagesDir !== imagesDir) {
-            await this.keep(id, targetPath, imagesDir)
+          if (written) {
+            await this.keep(id, targetPath, written.imagesDir, written.pictureStamps)
           }
         }
       } catch (error: unknown) {
@@ -678,6 +725,17 @@ export class ArtifactProjectFiles {
           'warn',
           `Could not write ${id} v${version} to ${targetPath}: ${(error as Error).message}`,
         )
+        const now = this.data.synced[id]
+        // Changed outside Kettu: syncing stops, leaving the edited picture untouched.
+        if (
+          error instanceof SyncedPictureConflictError &&
+          now?.path === targetPath &&
+          this.generationOf(id) === gen
+        ) {
+          await this.keep(id, null)
+          this.docCursor.delete(id)
+          this.deps.syncStopped?.(id, now.path, 'changed')
+        }
       }
     })
   }
@@ -875,10 +933,11 @@ export class ArtifactProjectFiles {
     replace: boolean,
     options: {
       knownImagesDir?: string
+      knownPictureStamps?: Record<string, FileStamp>
       allowExistingImages?: boolean
       shouldWrite?: () => boolean
     } = {},
-  ): Promise<string | undefined> {
+  ): Promise<{ imagesDir?: string; pictureStamps?: Record<string, FileStamp> } | undefined> {
     const project = found.artifact.project
     const folder = parentFolderOf(file)
     const files = await this.deps.markdown(found)
@@ -887,7 +946,7 @@ export class ArtifactProjectFiles {
     const pictures = files.slice(1)
     if (pictures.length === 0) {
       await this.deps.write(project, file, entry.bytes, replace)
-      return options.knownImagesDir
+      return { imagesDir: options.knownImagesDir, pictureStamps: options.knownPictureStamps }
     }
     const { imagesDir, owned, release } = await this.allocateImagesDir(
       found.artifact.id,
@@ -903,17 +962,52 @@ export class ArtifactProjectFiles {
       for (const picture of pictures) {
         targets.set(picture.path, mappedPicturePath(imagesDir, picture.path))
       }
+      const expectedStamps = new Map<string, FileStamp>()
+      // Check owned picture stamps first so a conflict leaves the Markdown untouched too.
+      if (owned && options.knownPictureStamps) {
+        for (const picture of pictures) {
+          const mapped = targets.get(picture.path)!
+          const relative = folder === '' ? mapped : `${folder}/${mapped}`
+          const expected = options.knownPictureStamps[relative]
+          if (!expected) continue
+          const now = await this.deps.stamp(project, relative)
+          if (options.shouldWrite && !options.shouldWrite()) return undefined
+          if (!sameStamp(expected, now)) {
+            throw new SyncedPictureConflictError(relative)
+          }
+          expectedStamps.set(relative, expected)
+        }
+      }
       const source = Buffer.from(entry.bytes).toString('utf8')
       const rewritten = rewriteMarkdownImages(source, targets)
       const mdBytes = rewritten === source ? entry.bytes : Buffer.from(rewritten, 'utf8')
       await this.deps.write(project, file, mdBytes, replace)
       const replacePictures = owned || (options.allowExistingImages ?? replace)
+      const pictureStamps: Record<string, FileStamp> = { ...options.knownPictureStamps }
       for (const picture of pictures) {
         const mapped = targets.get(picture.path)!
         const relative = folder === '' ? mapped : `${folder}/${mapped}`
-        await this.deps.write(project, relative, picture.bytes, replacePictures)
+        const expected = expectedStamps.get(relative)
+        try {
+          const stamp = await this.deps.write(
+            project,
+            relative,
+            picture.bytes,
+            replacePictures,
+            expected,
+          )
+          pictureStamps[relative] = stamp
+        } catch (error) {
+          if (expected && error instanceof HostError && error.code === 'conflict') {
+            throw new SyncedPictureConflictError(relative)
+          }
+          throw error
+        }
       }
-      return imagesDir
+      return {
+        imagesDir,
+        ...(Object.keys(pictureStamps).length > 0 ? { pictureStamps } : {}),
+      }
     } finally {
       release()
     }
@@ -1008,12 +1102,25 @@ export class ArtifactProjectFiles {
     return next
   }
 
-  private async keep(id: string, file: string | null, imagesDir?: string): Promise<void> {
+  private async keep(
+    id: string,
+    file: string | null,
+    imagesDir?: string,
+    pictureStamps?: Record<string, FileStamp>,
+  ): Promise<void> {
     await this.ready
     const existing = this.data.synced[id]
     const was = existing?.path ?? null
     const nextImagesDir = imagesDir ?? (was === file ? existing?.imagesDir : undefined)
-    if (was === file && existing?.imagesDir === nextImagesDir) return
+    const nextPictureStamps =
+      pictureStamps ?? (was === file ? existing?.pictureStamps : undefined)
+    if (
+      was === file &&
+      existing?.imagesDir === nextImagesDir &&
+      samePictureStamps(existing?.pictureStamps, nextPictureStamps)
+    ) {
+      return
+    }
     const synced = { ...this.data.synced }
     if (file === null) delete synced[id]
     else {
@@ -1021,6 +1128,9 @@ export class ArtifactProjectFiles {
         path: file,
         at: was === file && existing ? existing.at : (this.deps.now ?? Date.now)(),
         ...(nextImagesDir ? { imagesDir: nextImagesDir } : {}),
+        ...(nextPictureStamps && Object.keys(nextPictureStamps).length > 0
+          ? { pictureStamps: nextPictureStamps }
+          : {}),
       }
     }
     this.data = { ...this.data, synced }
