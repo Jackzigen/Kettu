@@ -124,10 +124,14 @@ function programOf(raw: unknown, at: string, source: string, warnings: string[])
     throw refusal(t(packed ? 'plugins.nativeRunMissing' : 'plugins.nativeRunExtra', { field: at }))
   }
   // The system asks for its permissions in the name of an app, and checks no other bundle than
-  // the one its author signed.
+  // the one its author signed. A release asset is a plain file, never an .app bundle directory.
   if (platform === 'darwin') {
     const [app, ...around] = (run ?? file).split('/').reverse()
-    if (!/.\.app$/i.test(app!) || around.some((part) => /\.app$/i.test(part))) {
+    if (
+      ('url' in from && /\.app$/i.test(file)) ||
+      !/.\.app$/i.test(app!) ||
+      around.some((part) => /\.app$/i.test(part))
+    ) {
       throw refusal(t('plugins.nativeApp', { field: at }))
     }
   }
