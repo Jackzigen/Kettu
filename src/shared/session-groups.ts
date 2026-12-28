@@ -160,7 +160,10 @@ export function groupSessions(
   const inBackground = new Set(background)
   const finished = shown
     .filter((s) => !needsYou(s) && !isRunning(s) && !inBackground.has(s))
-    .filter((s) => s.attention === 'unread' || s.attention === 'error')
+    // bot_work never emits independent unread signals, matching the Activity view.
+    .filter(
+      (s) => (s.attention === 'unread' && s.origin !== 'bot_work') || s.attention === 'error',
+    )
     .slice(0, rows.finished ?? FINISHED_ROWS)
   const busy = waiting.length + running.length + finished.length + background.length > 0
   return {

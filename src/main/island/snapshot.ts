@@ -441,6 +441,7 @@ export function buildIslandSnapshot(input: BuildIslandSnapshotInput): IslandSnap
         !isSignIn &&
         !isRunning &&
         !isStarting &&
+        summary.origin !== 'bot_work' &&
         summary.attention === 'unread' &&
         !waitsForBackground(summary, subagents)
 

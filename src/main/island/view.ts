@@ -695,7 +695,7 @@ function buildRow(
             ? 'failed'
             : limit
               ? 'limited'
-              : summary.attention === 'unread' && !background
+              : summary.attention === 'unread' && summary.origin !== 'bot_work' && !background
                 ? 'unread'
                 : 'idle'
   const asked = requests ? Object.values(requests.askedAt) : []
