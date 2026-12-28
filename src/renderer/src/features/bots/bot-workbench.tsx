@@ -113,6 +113,7 @@ import { SHEET } from '@renderer/features/shell/sheet'
 import { readTranslateX } from '@renderer/features/shell/side-panel-glide'
 import { BarGroup, BarRoom, TopBar } from '@renderer/features/shell/top-bar'
 import { BAR_TITLE } from '@renderer/features/shell/top-bar-layout'
+import { ComposerSlot } from '@renderer/features/slots/composer-slot'
 import { botHost, errorMessage, hostOfBotKey, rawBotId } from '@renderer/lib/host'
 import { sendErrorMessage } from '@renderer/lib/send-once'
 import { timedOut } from '@shared/pending-send'
@@ -1791,13 +1792,16 @@ export function BotEmptyComposer({
         {...(disabled ? { approvalModes: [] } : modeControl)}
         models={[]}
         extra={
-          <PromptStashTrigger
-            draft={stash.draft}
-            count={stash.items.length}
-            disabled={stash.disabled}
-            onStash={stash.stashCurrent}
-            onToggleTray={stash.toggleTray}
-          />
+          <>
+            <ComposerSlot box={box} />
+            <PromptStashTrigger
+              draft={stash.draft}
+              count={stash.items.length}
+              disabled={stash.disabled}
+              onStash={stash.stashCurrent}
+              onToggleTray={stash.toggleTray}
+            />
+          </>
         }
         modelSlot={
           <AgentModelPicker
