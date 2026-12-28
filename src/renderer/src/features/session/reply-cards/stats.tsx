@@ -117,7 +117,7 @@ function Tile({
         <b>{figure}</b>
         {after && <small>{after}</small>}
       </span>
-      <span className="rc-stat-change" data-tone={tone}>
+      <span className="rc-stat-change" data-tone={tone} title={change}>
         {change ? <CardText>{change}</CardText> : '\u00a0'}
       </span>
       <Trend values={trendOf(trend)} loud={tone !== undefined} />
