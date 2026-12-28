@@ -10,6 +10,10 @@ const HELD_ROW =
 const OFF_ROWS =
   '.ui-as-side__label, .kettu-side-label, .ui-as-side__empty, .kettu-host-head, .kettu-pinned-head, .kettu-projects-label'
 
+const ROW_ITEMS = '.ui-as-side__item, .kettu-bot-subchat'
+// Tracks whether the pointer sits in the blank space below the last row of the list.
+let pointerInBlank = false
+
 const SIDEBAR_GLIDE: GlideFillOptions = {
   resolve: (target) => {
     // A row the theme draws has a hover of its own.
@@ -19,10 +23,10 @@ const SIDEBAR_GLIDE: GlideFillOptions = {
     if (holder?.matches('[data-selecting="off"]')) return null
     if (holder?.querySelector(':scope > [data-kc]')) return null
     if (holder) return holder.querySelector(HELD_ROW) ?? undefined
-    const row = target.closest('.ui-as-side__item, .kettu-bot-subchat')
+    const row = target.closest(ROW_ITEMS)
     if (row) return row
-    // Over the 2 px between rows the fill stays where it is.
-    return target.closest(OFF_ROWS) ? null : undefined
+    // Over the 2 px between rows the fill stays where it is; below the last row it fades out.
+    return target.closest(OFF_ROWS) || pointerInBlank ? null : undefined
   },
   // A tooltip open on a row marks it popup-open too, but leaves the hover fill to the glide.
   // Sticky folder rows paint an opaque sidebar background above the glide fill, so they keep their own fill.
@@ -71,7 +75,25 @@ export function useSidebarGlide(list: RefObject<HTMLElement | null>): void {
     const menu = rows.parentElement?.querySelector<HTMLElement>(
       ':scope > .ui-as-side__group:first-child',
     )
-    const detach = [rows, menu].map((el) => el && attachGlideFill(el, SIDEBAR_GLIDE))
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return
+      const items = rows.querySelectorAll(ROW_ITEMS)
+      const last = items[items.length - 1]
+      pointerInBlank = last ? event.clientY > last.getBoundingClientRect().bottom + 2 : false
+    }
+    const onPointerLeave = () => {
+      pointerInBlank = false
+    }
+    rows.addEventListener('pointermove', onPointerMove, { capture: true, passive: true })
+    rows.addEventListener('pointerleave', onPointerLeave)
+    const detach = [
+      ...[rows, menu].map((el) => el && attachGlideFill(el, SIDEBAR_GLIDE)),
+      () => {
+        rows.removeEventListener('pointermove', onPointerMove, { capture: true })
+        rows.removeEventListener('pointerleave', onPointerLeave)
+        pointerInBlank = false
+      },
+    ]
     return () => detach.forEach((stop) => stop?.())
   }, [list])
 }
