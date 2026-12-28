@@ -39,37 +39,44 @@ export function Icon({
 
 const INLINE =
   /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s)<>\]，。；、]+[^\s)<>\]，。；、.,;:!?])/g
+const INLINE_IN_LABEL = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)/g
+const MAX_INLINE_DEPTH = 3
+
+function renderInline(text: string, keyPrefix = '', depth = 0, inLabel = false): ReactNode[] {
+  if (depth >= MAX_INLINE_DEPTH) return [text]
+  const parts: ReactNode[] = []
+  let from = 0
+  const pattern = inLabel ? INLINE_IN_LABEL : INLINE
+  for (const match of text.matchAll(pattern)) {
+    const [whole, code, bold, label, href, bare] = match
+    const index = match.index
+    if (index > from) parts.push(text.slice(from, index))
+    const key = keyPrefix ? `${keyPrefix}-${index}` : index
+    if (code !== undefined) parts.push(<InlineCode key={key}>{code}</InlineCode>)
+    else if (bold !== undefined) {
+      parts.push(<b key={key}>{renderInline(bold, `${key}-b`, depth + 1, inLabel)}</b>)
+    } else if (href !== undefined && label !== undefined) {
+      parts.push(
+        <Link key={key} href={href}>
+          {renderInline(label, `${key}-l`, depth + 1, true)}
+        </Link>,
+      )
+    } else if (bare !== undefined) {
+      parts.push(
+        <Link key={key} href={bare}>
+          {bare}
+        </Link>,
+      )
+    }
+    from = index + whole.length
+  }
+  if (from < text.length) parts.push(text.slice(from))
+  return parts
+}
 
 /** A cell's inline Markdown: code, bold and links, as a reply draws them. */
 export function CardText({ children }: { children: string }) {
-  const nodes = useMemo(() => {
-    const parts: ReactNode[] = []
-    let from = 0
-    for (const match of children.matchAll(INLINE)) {
-      const [whole, code, bold, label, href, bare] = match
-      if (match.index > from) parts.push(children.slice(from, match.index))
-      const key = match.index
-      if (code !== undefined) parts.push(<InlineCode key={key}>{code}</InlineCode>)
-      else if (bold !== undefined) parts.push(<b key={key}>{bold}</b>)
-      else if (href !== undefined) {
-        parts.push(
-          <Link key={key} href={href}>
-            {label}
-          </Link>,
-        )
-      } else {
-        parts.push(
-          <Link key={key} href={bare!}>
-            {bare}
-          </Link>,
-        )
-      }
-      from = key + whole.length
-    }
-    if (from < children.length) parts.push(children.slice(from))
-    return parts
-  }, [children])
-  return nodes
+  return useMemo(() => renderInline(children), [children])
 }
 
 // A ring with a dot in it: under way, and at rest. The dot is stroked too, which makes it 8 wide.
