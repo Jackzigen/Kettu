@@ -14,7 +14,7 @@ import {
 import { useDialogFrame, useOffersClose } from '@renderer/components/ui/dialog-frame-context'
 import { DialogPiece } from '@renderer/components/ui/themed-dialog'
 import { RadioGroupItem } from '@renderer/components/ui/radio-group'
-import { eventOriginTarget } from '@renderer/lib/affect-popover'
+import { eventOriginTarget, eventTargetsContainer } from '@renderer/lib/affect-popover'
 import { isShortcutRecordingActive } from '@renderer/lib/shortcuts'
 import { cn } from '@renderer/lib/utils'
 import { closeSettings, settingsBack } from '@renderer/stores/view'
@@ -28,6 +28,18 @@ function isEditable(target: EventTarget | null): boolean {
     el.tagName === 'TEXTAREA' ||
     el.tagName === 'SELECT'
   )
+}
+
+function shouldIgnoreOutsidePress(event: Event): boolean {
+  const popup = document.querySelector<HTMLElement>('[data-settings-dialog]')
+  if (!popup) return false
+  if (eventTargetsContainer(event, popup)) return true
+  const origin = eventOriginTarget(event)
+  if (!(origin instanceof Node)) return false
+  // Ignore presses originating inside the dialog, as well as presses retargeted to an ancestor
+  // (html, body, or the top-layer host) that Base UI treats as outside via contains(target, popup).
+  // Genuine outside clicks hit the full-viewport backdrop sibling.
+  return popup.contains(origin) || origin.contains(popup)
 }
 
 /**
@@ -55,6 +67,10 @@ export function SettingsDialogFrame({
           if (!isShortcutRecordingActive() && !isEditable(eventOriginTarget(details.event))) {
             settingsBack()
           }
+          return
+        }
+        if (details.reason === 'outside-press' && shouldIgnoreOutsidePress(details.event)) {
+          details.cancel()
           return
         }
         closeSettings()
