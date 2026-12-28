@@ -10,11 +10,14 @@ import {
   type ThreadEntry,
   type ThreadState,
 } from '@shared/thread'
+import { TOOL_LOOP_NUDGE_THRESHOLD } from '@shared/tool-loop-guard'
 import type { ConnectionHooks, SessionTarget } from '../connection'
 import { newTurnScope, type MapperEffect } from '../session-updates'
 import { FAKE_MODELS, FakeAppServer, threadResponse, turn } from '../testing/fake-app-server'
+import { ToolCallLoopGuard } from '../tool-loop-guard'
 import { CodexConnection } from './connection'
-import type { Model } from './protocol'
+import type { Model, ThreadItem } from './protocol'
+import { codexToolCallFingerprint } from './tool-loop'
 
 const SPEC = {
   command: '/opt/codex/bin/codex',
@@ -166,6 +169,79 @@ describe('Codex tool-call loop guardrail (#11738)', () => {
         {
           type: 'text',
           text: expect.stringContaining('list_agents'),
+        },
+      ],
+    })
+    expect(server.sent('turn/interrupt')).toEqual([])
+
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await expect(prompt).resolves.toMatchObject({ stopReason: 'end_turn' })
+  })
+
+  it('nudges on repeated collab spawns despite unique receiverThreadIds and agentsStates keys (#13575)', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project')
+    const t = threadTarget()
+    connection.register(opened.sessionId, t.target)
+
+    const spawnItem = (
+      i: number,
+      senderThreadId = opened.sessionId,
+    ): Extract<ThreadItem, { type: 'collabAgentToolCall' }> => ({
+      type: 'collabAgentToolCall',
+      id: `spawn-${i}`,
+      tool: 'spawnAgent',
+      status: 'completed',
+      senderThreadId,
+      receiverThreadIds: [`child-${i}`],
+      prompt: 'Investigate the failing test',
+      agentsStates: { [`child-${i}`]: { status: 'running', message: null } },
+    })
+
+    const fp1 = codexToolCallFingerprint(spawnItem(1))
+    const fp2 = codexToolCallFingerprint(spawnItem(2, 'other-sender'))
+    expect(fp1).not.toBeNull()
+    expect(fp1).toEqual(fp2)
+
+    const guard = new ToolCallLoopGuard()
+    let decision: ReturnType<ToolCallLoopGuard['observe']> = { kind: 'none' }
+    for (let i = 1; i <= TOOL_LOOP_NUDGE_THRESHOLD; i++) {
+      const obs = codexToolCallFingerprint(spawnItem(i))
+      expect(obs).not.toBeNull()
+      if (obs) decision = guard.observe(obs, null)
+    }
+    expect(decision).toMatchObject({
+      kind: 'nudge',
+      toolLabel: 'spawnAgent',
+      count: TOOL_LOOP_NUDGE_THRESHOLD,
+    })
+
+    const prompt = connection.prompt(opened.sessionId, [{ type: 'text', text: 'fix the bug' }])
+    await until(() => server.sent('turn/start').length === 1)
+    server.notify('turn/started', { threadId: opened.sessionId, turn: turn('turn-1') })
+
+    for (let i = 1; i <= 7; i++) {
+      server.notify('item/completed', {
+        threadId: opened.sessionId,
+        turnId: 'turn-1',
+        item: spawnItem(i),
+      })
+    }
+
+    await until(() => server.sent('turn/steer').length === 1)
+    await tick()
+    await tick()
+    expect(server.sent('turn/steer')).toHaveLength(1)
+    expect(server.sent('turn/steer')[0]).toMatchObject({
+      threadId: opened.sessionId,
+      expectedTurnId: 'turn-1',
+      input: [
+        {
+          type: 'text',
+          text: expect.stringContaining('spawnAgent'),
         },
       ],
     })

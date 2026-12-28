@@ -18,9 +18,15 @@ export function codexToolCallFingerprint(item: ThreadItem): ToolLoopObservation 
   switch (item.type) {
     case 'collabAgentToolCall': {
       const label = item.tool?.trim() || 'collaboration'
+      // Exclude per-spawn thread IDs and state maps so repeated spawns hash identically.
       return {
         toolLabel: label,
-        signature: stableToolFingerprint({ type: item.type, item }),
+        signature: stableToolFingerprint({
+          type: item.type,
+          tool: item.tool,
+          status: item.status,
+          prompt: item.prompt,
+        }),
       }
     }
     case 'mcpToolCall': {
