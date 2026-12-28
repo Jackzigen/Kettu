@@ -1,7 +1,10 @@
 import { append } from '@shared/append'
+import { cutText } from '@shared/whole-text'
 import {
   DEFAULT_IMPORT_BATCH_CONCURRENCY,
   MAX_IMPORT_BATCH_CONCURRENCY,
+  MAX_IMPORT_REPLICA_TEXT_CHARS,
+  MAX_IMPORT_REPLICA_TURNS,
   canonicalConfigDirKey,
   noProjectImportTier,
   sessionImportDedupeKey,
@@ -451,22 +454,30 @@ export class SessionImports {
         cause: 'imported_replica',
       })
     }
-    if (turns[0]?.olderOmitted) {
+    const olderOmitted = turns.length > MAX_IMPORT_REPLICA_TURNS || turns[0]?.olderOmitted === true
+    // Mirror the protocol replica caps for disk and migration paths, keeping the newest turns.
+    const capped =
+      turns.length > MAX_IMPORT_REPLICA_TURNS ? turns.slice(-MAX_IMPORT_REPLICA_TURNS) : turns
+    if (olderOmitted) {
       push({
         kind: 'notice',
         id: `imp-n-${seq}`,
         severity: 'info',
         title: t('session.importedOlderOmittedTitle'),
         description: t('session.importedOlderOmittedDescription', {
-          count: turns.length,
+          count: capped.length,
           agent: options.sourceLabel,
         }),
       })
     }
 
-    for (const turn of turns) {
-      const text = turn.text.trim()
-      if (!text) continue
+    for (const turn of capped) {
+      const trimmed = turn.text.trim()
+      if (!trimmed) continue
+      const text =
+        trimmed.length > MAX_IMPORT_REPLICA_TEXT_CHARS
+          ? `${cutText(trimmed, MAX_IMPORT_REPLICA_TEXT_CHARS - 1)}…`
+          : trimmed
       if (turn.role === 'user') {
         push({
           kind: 'user',
@@ -488,7 +499,7 @@ export class SessionImports {
 
     if (options.tier === 'replica' && options.takeoverEntryId) {
       const lastEntryId = entries[entries.length - 1]?.entry.id ?? null
-      const turnCount = turns.filter((turn) => turn.role === 'user').length
+      const turnCount = capped.filter((turn) => turn.role === 'user').length
       push({
         kind: 'takeover',
         id: options.takeoverEntryId,
