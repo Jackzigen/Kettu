@@ -39,6 +39,7 @@ import { WORKFLOW_FILE_BYTES } from '@shared/workflow'
 import { hostFetch } from '../network'
 import { HostError } from '../errors'
 import { t, tSettings } from '../i18n'
+import { LocalizedError } from '../localized-error'
 import { HARNESS_MANIFESTS } from '../plugins/convert'
 import { readPublished } from '../plugins/local-package'
 import { MANIFEST_FILE, readPackage, safePackagePath, type PackageFile } from '../plugins/package'
@@ -57,8 +58,11 @@ import {
   folderFiles,
   githubOriginUrl,
   githubSource,
+  limitMessage,
+  overLimit,
   readTarball,
   tarballUrl,
+  type FolderLimits,
   type GithubSource,
   type TarFile,
   type TarLimits,
@@ -70,6 +74,11 @@ export const INSPECT_TAR_LIMITS: TarLimits = {
   downloadBytes: 30 * 1024 * 1024,
   unpackedBytes: 60 * 1024 * 1024,
   timeoutMs: 30_000,
+}
+
+const THEME_PACKAGE_LIMITS: FolderLimits = {
+  files: THEME_PACKAGE_MAX_FILES,
+  bytes: THEME_PACKAGE_MAX_BYTES,
 }
 
 const MAX_DISCOVER_DEPTH = 4
@@ -1231,10 +1240,10 @@ export async function extractGithubThemeFiles(
           resolvedUrl = githubBlobUrl(source, tarball.commit, only.subpath)
         } else {
           targetFolder = only.subpath
-          rawFiles = folderFiles(tarball, targetFolder, {
-            files: THEME_PACKAGE_MAX_FILES,
-            bytes: THEME_PACKAGE_MAX_BYTES,
-          }).map((file) => ({ path: file.path, data: file.data }))
+          rawFiles = folderFiles(tarball, targetFolder, null).map((file) => ({
+            path: file.path,
+            data: file.data,
+          }))
           resolvedSubpath = targetFolder
           resolvedUrl = githubOriginUrl(source, targetFolder)
         }
@@ -1247,18 +1256,20 @@ export async function extractGithubThemeFiles(
         throw new HostError('not_found', 'No valid theme.json found at this GitHub address.')
       }
     } else {
-      rawFiles = folderFiles(tarball, targetFolder, {
-        files: THEME_PACKAGE_MAX_FILES,
-        bytes: THEME_PACKAGE_MAX_BYTES,
-      }).map((file) => ({ path: file.path, data: file.data }))
+      rawFiles = folderFiles(tarball, targetFolder, null).map((file) => ({
+        path: file.path,
+        data: file.data,
+      }))
       resolvedSubpath = targetFolder
       resolvedUrl = githubOriginUrl(source, targetFolder)
     }
   }
 
-  // Filter out unrelated repository files (e.g., LICENSE) that `validateThemePackage` rejects, while
-  // keeping the theme's own files and its listing text intact for strict validation.
+  // Filter out unrelated repository files (e.g., LICENSE) that `validateThemePackage` rejects before
+  // checking folder limits, matching inspect while keeping theme files and listing text intact.
   const themeRelevant = filterThemePackageFiles(rawFiles)
+  const over = overLimit(themeRelevant, THEME_PACKAGE_LIMITS, (file) => file.data.length)
+  if (over) throw new LocalizedError(limitMessage(over, THEME_PACKAGE_LIMITS))
   const checked = validateThemePackage(themeRelevant)
   if (!checked.ok) {
     throw new HostError(
