@@ -4,9 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MarketServer } from '@shared/marketplace'
+import { MAX_CONFIG_BACKUPS } from '../config-backup'
+import { JsonFile, writeFileAtomic } from '../storage'
 import { McpConfigError, parseMcpConfig, tomlConfigError } from './mcp-config'
 import { editServers, maskedServers, parseTerminalText } from './mcp-terminal-files'
-import { McpTerminal, terminalLedgerFile, type TerminalOwner } from './mcp-terminal'
+import { McpTerminal, terminalLedgerFile, unseal, type TerminalOwner } from './mcp-terminal'
 
 const tempDirs: string[] = []
 
@@ -811,5 +813,257 @@ describe('McpTerminal turnOn avoids creating empty config files when there are n
     expect(terminal.isOn('claude-code')).toBe(true)
     expect(await fileExists(claudeFile)).toBe(false)
     expect(await fileExists(settingsFile)).toBe(false)
+  })
+})
+
+describe('McpTerminal multi-file write rollback and backup persistence', () => {
+  type TerminalLedger = ReturnType<typeof terminalLedgerFile> extends JsonFile<infer T> ? T : never
+
+  function makeTestLedger(
+    dataPath: string,
+    writeFileHook: (target: string, contents: string) => Promise<void>,
+  ): JsonFile<TerminalLedger> {
+    return new JsonFile<TerminalLedger>({
+      file: path.join(dataPath, 'state', 'mcp-terminal.json'),
+      version: 1,
+      migrations: {},
+      log: () => {},
+      empty: () => ({ version: 1, agents: {} }),
+      retryMs: 60_000,
+      parse: ({ agents }) => ({
+        version: 1,
+        agents: agents as TerminalLedger['agents'],
+      }),
+      writeFile: writeFileHook,
+    })
+  }
+
+  it('rolls back the first file and preserves sealed backups and originals when the second file write fails', async () => {
+    const dir = await makeTempDir()
+    const dataPath = path.join(dir, 'data')
+    const blobFolder = path.join(dataPath, 'mcp-terminal')
+    const claudeFile = path.join(dir, '.claude.json')
+    const settingsFile = path.join(dir, 'settings.json')
+    const key = randomBytes(32)
+    const library: MarketServer[] = []
+    const logs: { level: string; message: string }[] = []
+    const owner: TerminalOwner = {
+      id: 'claude-code',
+      harness: 'claude-code',
+      app: null,
+      folder: null,
+    }
+    const log = (level: 'debug' | 'info' | 'warn' | 'error', message: string): void => {
+      logs.push({ level, message })
+    }
+
+    await writeFile(claudeFile, JSON.stringify({ mcpServers: {} }, null, 2), 'utf8')
+    const initialSettings = JSON.stringify({ permissions: { deny: [] } }, null, 2)
+    await writeFile(settingsFile, initialSettings, 'utf8')
+
+    let blockSettingsOnNextLedgerSave = false
+    const createTerminal = (ledger: JsonFile<TerminalLedger>) =>
+      new McpTerminal({
+        dataPath,
+        log,
+        ledger,
+        library: () => library,
+        owners: async () => [owner],
+        files: () => [{ path: claudeFile, layout: 'claude', agentId: 'claude-code' }],
+        claudeSettings: () => settingsFile,
+        launch: () => ({ command: '/usr/local/bin/kettu', args: ['mcp', 'connect'] }),
+        dataArg: () => null,
+        key: () => key,
+        importOwn: async () => {},
+        giveTo: async () => {},
+        changed: () => {},
+      })
+
+    const ledger = makeTestLedger(dataPath, async (target, contents) => {
+      await writeFileAtomic(target, contents)
+      if (blockSettingsOnNextLedgerSave) {
+        blockSettingsOnNextLedgerSave = false
+        // replace the second target file with a directory so writeInPlace fails with EISDIR
+        await rm(settingsFile, { force: true })
+        await mkdir(settingsFile)
+      }
+    })
+    const terminal = createTerminal(ledger)
+
+    const plan = await terminal.plan('claude-code')
+    await terminal.turnOn('claude-code', plan.id)
+
+    // add a user MCP entry with a secret and a matching library server with a disabled tool so sync writes both files
+    const originalClaude = JSON.stringify(
+      {
+        mcpServers: {
+          custom: {
+            type: 'http',
+            url: 'https://mcp.example.com/mcp',
+            headers: { Authorization: 'Bearer ORIGINAL_SECRET_TOKEN' },
+          },
+        },
+      },
+      null,
+      2,
+    )
+    await writeFile(claudeFile, originalClaude, 'utf8')
+    library.push({
+      id: 'manual:custom',
+      name: 'custom',
+      title: 'custom',
+      source: 'manual',
+      version: null,
+      spec: {
+        type: 'http',
+        transport: 'streamable-http',
+        url: 'https://mcp.example.com/mcp',
+        headers: [],
+      },
+      toolsOff: ['danger'],
+      agents: 'all',
+      on: true,
+    })
+
+    blockSettingsOnNextLedgerSave = true
+    await terminal.sync()
+
+    expect(logs.some((entry) => entry.level === 'warn')).toBe(true)
+    // first file was rolled back to its original content instead of staying replaced
+    expect(await readFile(claudeFile, 'utf8')).toBe(originalClaude)
+
+    // backup record and freshly sealed originals blob are both persisted on disk
+    const updateBackup = (await terminal.backups('claude-code')).find(
+      (backup) => backup.reason === 'update',
+    )
+    expect(updateBackup).toBeDefined()
+
+    const diskLedger = JSON.parse(
+      await readFile(path.join(dataPath, 'state', 'mcp-terminal.json'), 'utf8'),
+    ) as TerminalLedger
+    const originalsBlob = diskLedger.agents['claude-code']?.originals
+    expect(originalsBlob).toBeTruthy()
+    const unsealedOriginals = JSON.parse(
+      unseal(key, await readFile(path.join(blobFolder, `${originalsBlob!}.bin`))),
+    ) as Record<string, { headers?: { Authorization?: string } }>
+    expect(unsealedOriginals.custom?.headers?.Authorization).toBe('Bearer ORIGINAL_SECRET_TOKEN')
+
+    // clear the directory obstacle, clobber the first file, and verify restore from disk recovers both files
+    await rmdir(settingsFile)
+    await writeFile(claudeFile, '{"mcpServers":{}}', 'utf8')
+    const reopened = createTerminal(terminalLedgerFile(dataPath, log))
+    await reopened.restore('claude-code', updateBackup!.id)
+    expect(await readFile(claudeFile, 'utf8')).toBe(originalClaude)
+    expect(await readFile(settingsFile, 'utf8')).toBe(initialSettings)
+  })
+
+  it('keeps superseded backup blobs intact when ledger save fails and drops them only after save succeeds', async () => {
+    const dir = await makeTempDir()
+    const dataPath = path.join(dir, 'data')
+    const blobFolder = path.join(dataPath, 'mcp-terminal')
+    const codexFile = path.join(dir, 'config.toml')
+    const key = randomBytes(32)
+    const library: MarketServer[] = [
+      {
+        id: 'manual:sample',
+        name: 'sample',
+        title: 'sample',
+        source: 'manual',
+        version: null,
+        spec: {
+          type: 'http',
+          transport: 'streamable-http',
+          url: 'https://example.com/mcp',
+          headers: [],
+        },
+        agents: ['codex'],
+        on: true,
+      },
+    ]
+    const logs: { level: string; message: string }[] = []
+    const owner: TerminalOwner = { id: 'codex', harness: 'codex', app: null, folder: null }
+    const log = (level: 'debug' | 'info' | 'warn' | 'error', message: string): void => {
+      logs.push({ level, message })
+    }
+
+    await writeFile(codexFile, 'model = "gpt-5"\n', 'utf8')
+
+    let failNextFinalSave = false
+    let writesInAttempt = 0
+    const makeTerminal = (ledger: JsonFile<TerminalLedger>) =>
+      new McpTerminal({
+        dataPath,
+        log,
+        ledger,
+        library: () => library,
+        owners: async () => [owner],
+        files: () => [{ path: codexFile, layout: 'codex', agentId: 'codex' }],
+        claudeSettings: () => path.join(dir, 'settings.json'),
+        launch: () => ({ command: '/usr/local/bin/kettu', args: ['mcp', 'connect'] }),
+        dataArg: () => null,
+        key: () => key,
+        importOwn: async () => {},
+        giveTo: async () => {},
+        changed: () => {},
+      })
+
+    const ledger = makeTestLedger(dataPath, async (target, contents) => {
+      if (failNextFinalSave) {
+        writesInAttempt += 1
+        // let the pre-write backup record succeed, then fail the final pruned ledger save
+        if (writesInAttempt === 2) {
+          throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+        }
+      }
+      await writeFileAtomic(target, contents)
+    })
+    const terminal = makeTerminal(ledger)
+
+    const plan = await terminal.plan('codex')
+    await terminal.turnOn('codex', plan.id)
+
+    // fill incremental backups to MAX_CONFIG_BACKUPS so the next write prunes the oldest incremental backup
+    for (let i = 1; i <= MAX_CONFIG_BACKUPS; i++) {
+      library[0] = { ...library[0]!, name: `sample-${i}`, title: `sample-${i}` }
+      await terminal.sync()
+    }
+    expect(logs).toEqual([])
+
+    const diskBefore = JSON.parse(
+      await readFile(path.join(dataPath, 'state', 'mcp-terminal.json'), 'utf8'),
+    ) as TerminalLedger
+    const oldestIncremental = diskBefore.agents.codex!.backups.find((backup) => !backup.first)!
+    const oldestBlobPath = path.join(blobFolder, `${oldestIncremental.files[0]!.blob!}.bin`)
+    const oldestContent = unseal(key, await readFile(oldestBlobPath))
+    const beforeFailedSync = await readFile(codexFile, 'utf8')
+
+    // trigger a pruning write whose final ledger save fails
+    library[0] = { ...library[0]!, name: 'sample-pruned', title: 'sample-pruned' }
+    failNextFinalSave = true
+    writesInAttempt = 0
+    await terminal.sync()
+    failNextFinalSave = false
+    await ledger.flush()
+
+    // config file was rolled back and the would-be-pruned blob is still intact on disk
+    expect(logs.some((entry) => entry.level === 'warn')).toBe(true)
+    expect(await readFile(codexFile, 'utf8')).toBe(beforeFailedSync)
+    expect(await fileExists(oldestBlobPath)).toBe(true)
+
+    // restoring the oldest incremental backup from a fresh instance succeeds and drops its blob only after ledger save
+    let blobExistedBeforeFinalSave: boolean | null = null
+    const reopened = makeTerminal(
+      makeTestLedger(dataPath, async (target, contents) => {
+        if (!contents.includes(oldestIncremental.id)) {
+          blobExistedBeforeFinalSave = await fileExists(oldestBlobPath)
+        }
+        await writeFileAtomic(target, contents)
+      }),
+    )
+    await reopened.restore('codex', oldestIncremental.id)
+
+    expect(await readFile(codexFile, 'utf8')).toBe(oldestContent)
+    expect(blobExistedBeforeFinalSave).toBe(true)
+    expect(await fileExists(oldestBlobPath)).toBe(false)
   })
 })

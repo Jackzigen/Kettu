@@ -328,9 +328,18 @@ export class McpTerminal {
   }
 
   private async save(ledger: Ledger): Promise<void> {
-    this.ledger = ledger
+    if (this.deps.ledger.readOnly) {
+      throw new Error('The terminal MCP record is from a newer version of Kettu and is read-only')
+    }
+    const previous = this.ledger
     this.deps.ledger.save(ledger)
-    await this.deps.ledger.flush()
+    const written = await this.deps.ledger.flushWritten()
+    if (!written) {
+      // replace the queued retry snapshot so a later retry cannot commit an uncommitted ledger
+      if (previous) this.deps.ledger.save(previous)
+      throw new Error('Could not save the terminal MCP record')
+    }
+    this.ledger = ledger
   }
 
   /** Whether an agent's terminal uses Kettu's servers now, as the bridge asks on each connect. */
@@ -647,9 +656,9 @@ export class McpTerminal {
   }
 
   /**
-   * Writes the files after a backup of each, the record after them: a write the record missed is
-   * found again by its bridge entry, while a record of a write that never happened would read as
-   * entries removed outside Kettu.
+   * Persists the sealed backup record before modifying files, rolls back already-written files on
+   * failure while keeping the backup record, and drops superseded blobs only after saving the
+   * final ledger.
    */
   private async write(
     targetId: McpTerminalTarget,
@@ -664,46 +673,103 @@ export class McpTerminal {
     }[],
     next: Target,
     lockedClaudePath: string | null = null,
+    preWriteOriginals?: string | null,
   ): Promise<void> {
     const ledger = await this.load()
-    if (writes.length > 0) {
-      const files: BackupRecord['files'] = []
+    if (writes.length === 0) {
+      await this.save({ ...ledger, agents: { ...ledger.agents, [targetId]: next } })
+      return
+    }
+    const files: BackupRecord['files'] = []
+    try {
       for (const item of writes) {
         files.push({
           path: item.path,
           blob: item.existed ? await this.sealText(item.before) : null,
         })
       }
-      const record: BackupRecord = {
-        id: randomUUID(),
-        at: Date.now(),
-        reason,
-        first: reason === 'takeover',
-        files,
-        entries: target.entries,
-        tools: target.tools,
-        kept: target.kept,
-        on: target.on,
-      }
-      try {
-        const locked = lockedClaudePath ? path.resolve(lockedClaudePath) : null
-        for (const item of writes) {
-          const put = () =>
-            item.text === null ? rm(item.path, { force: true }) : writeInPlace(item.path, item.text)
-          const needsLock = item.claude && (locked === null || path.resolve(item.path) !== locked)
-          await (needsLock ? withClaudeLock(item.path, put) : put())
-        }
-      } catch (error) {
-        for (const file of files) await this.dropBlob(file.blob)
-        throw error
-      }
-      const { kept, dropped } = pruneSealedBackups([...next.backups, record], MAX_CONFIG_BACKUPS)
-      for (const old of dropped) {
-        for (const file of old.files) await this.dropBlob(file.blob)
-      }
-      next = { ...next, backups: kept }
+    } catch (error) {
+      for (const file of files) await this.dropBlob(file.blob).catch(() => {})
+      throw error
     }
-    await this.save({ ...ledger, agents: { ...ledger.agents, [targetId]: next } })
+    const record: BackupRecord = {
+      id: randomUUID(),
+      at: Date.now(),
+      reason,
+      first: reason === 'takeover',
+      files,
+      entries: target.entries,
+      tools: target.tools,
+      kept: target.kept,
+      on: target.on,
+    }
+    const base = ledger.agents[targetId] ?? target
+    const preWriteTarget: Target = {
+      ...base,
+      ...(preWriteOriginals !== undefined ? { originals: preWriteOriginals } : {}),
+      backups: [...base.backups, record],
+    }
+    const preWriteLedger: Ledger = {
+      ...ledger,
+      agents: { ...ledger.agents, [targetId]: preWriteTarget },
+    }
+    // persist backup record before touching config files so sealed copies survive failure
+    try {
+      await this.save(preWriteLedger)
+    } catch (error) {
+      for (const file of files) await this.dropBlob(file.blob).catch(() => {})
+      throw error
+    }
+    const locked = lockedClaudePath ? path.resolve(lockedClaudePath) : null
+    const written: number[] = []
+    const rollbackWritten = async (): Promise<void> => {
+      for (let i = written.length - 1; i >= 0; i--) {
+        const index = written[i]!
+        const item = writes[index]!
+        const file = files[index]!
+        const revert = async (): Promise<void> => {
+          const current = await readTextIfExists(item.path)
+          if (current !== item.text) return
+          if (item.existed && file.blob !== null) {
+            const original = await this.unsealText(file.blob)
+            await writeInPlace(item.path, original)
+          } else if (!item.existed) {
+            await rm(item.path, { force: true })
+          }
+        }
+        const needsLock = item.claude && (locked === null || path.resolve(item.path) !== locked)
+        try {
+          await (needsLock ? withClaudeLock(item.path, revert) : revert())
+        } catch (rollbackError) {
+          this.deps.log(
+            'warn',
+            `Could not roll back ${item.path}: ${formatMcpTerminalError(rollbackError)}`,
+          )
+        }
+      }
+    }
+    const { kept, dropped } = pruneSealedBackups([...base.backups, record], MAX_CONFIG_BACKUPS)
+    const finalNext: Target = { ...next, backups: kept }
+    try {
+      for (let i = 0; i < writes.length; i++) {
+        const item = writes[i]!
+        const put = () =>
+          item.text === null ? rm(item.path, { force: true }) : writeInPlace(item.path, item.text)
+        const needsLock = item.claude && (locked === null || path.resolve(item.path) !== locked)
+        await (needsLock ? withClaudeLock(item.path, put) : put())
+        written.push(i)
+      }
+      await this.save({
+        ...preWriteLedger,
+        agents: { ...preWriteLedger.agents, [targetId]: finalNext },
+      })
+    } catch (error) {
+      await rollbackWritten()
+      throw error
+    }
+    for (const old of dropped) {
+      for (const file of old.files) await this.dropBlob(file.blob)
+    }
   }
 
   /** Brings an agent's file in line with the library, for a takeover that is on. */
@@ -731,56 +797,97 @@ export class McpTerminal {
         force,
         stored,
       )
+      const writes: Parameters<McpTerminal['write']>[3] = []
+      let text = reading.text
+      if (edits.length > 0) {
+        text = editServers(reading.text, reading.format, reading.container, edits)
+        writes.push({
+          path: reading.file.path,
+          before: reading.text,
+          existed: reading.existed,
+          text,
+          claude: reading.file.layout === 'claude',
+        })
+      }
+      const setting = this.toolSetting(reading)
+      let tools = target.tools
+      if (setting) {
+        const ours = this.toolItems(setting, entries)
+        const same = setting.file === reading.file.path
+        const edit = await this.toolEdit(setting, target.tools, ours, same ? text : undefined)
+        if (edit) {
+          if (same && writes[0]) writes[0].text = edit.text
+          else if (same) {
+            writes.push({
+              path: reading.file.path,
+              before: reading.text,
+              existed: reading.existed,
+              text: edit.text,
+              claude: reading.file.layout === 'claude',
+            })
+          } else writes.push({ path: setting.file, ...edit, claude: false })
+        }
+        tools = ours
+      }
       let originals = target.originals
-      if (Object.keys(replaced).length > 0 || restored.length > 0) {
-        const kept: Dictionary = { ...stored, ...replaced }
+      let safeOriginals = target.originals
+      const hasReplaced = Object.keys(replaced).length > 0
+      const hasRestored = restored.length > 0
+      if (hasReplaced || hasRestored) {
+        const merged: Dictionary = { ...stored, ...replaced }
+        const kept: Dictionary = { ...merged }
         for (const name of restored) delete kept[name]
         originals = Object.keys(kept).length > 0 ? await this.sealText(JSON.stringify(kept)) : null
+        if (hasReplaced) {
+          if (hasRestored) {
+            try {
+              safeOriginals = await this.sealText(JSON.stringify(merged))
+            } catch (error) {
+              if (originals !== target.originals) await this.dropBlob(originals).catch(() => {})
+              throw error
+            }
+          } else {
+            safeOriginals = originals
+          }
+        }
+      }
+      const next: Target = { ...target, entries, tools, originals }
+      if (writes.length === 0 && entryDigest(next) === entryDigest(target)) {
+        if (originals !== target.originals) await this.dropBlob(originals)
+        if (safeOriginals !== originals && safeOriginals !== target.originals) {
+          await this.dropBlob(safeOriginals)
+        }
+        return
       }
       try {
-        const writes: Parameters<McpTerminal['write']>[3] = []
-        let text = reading.text
-        if (edits.length > 0) {
-          text = editServers(reading.text, reading.format, reading.container, edits)
-          writes.push({
-            path: reading.file.path,
-            before: reading.text,
-            existed: reading.existed,
-            text,
-            claude: reading.file.layout === 'claude',
-          })
-        }
-        const setting = this.toolSetting(reading)
-        let tools = target.tools
-        if (setting) {
-          const ours = this.toolItems(setting, entries)
-          const same = setting.file === reading.file.path
-          const edit = await this.toolEdit(setting, target.tools, ours, same ? text : undefined)
-          if (edit) {
-            if (same && writes[0]) writes[0].text = edit.text
-            else if (same) {
-              writes.push({
-                path: reading.file.path,
-                before: reading.text,
-                existed: reading.existed,
-                text: edit.text,
-                claude: reading.file.layout === 'claude',
-              })
-            } else writes.push({ path: setting.file, ...edit, claude: false })
-          }
-          tools = ours
-        }
-        const next: Target = { ...target, entries, tools, originals }
-        if (writes.length === 0 && entryDigest(next) === entryDigest(target)) {
-          if (originals !== target.originals) await this.dropBlob(originals)
-          return
-        }
-        await this.write(targetId, target, reason, writes, next, lockedClaudePath)
+        await this.write(
+          targetId,
+          target,
+          reason,
+          writes,
+          next,
+          lockedClaudePath,
+          safeOriginals !== target.originals ? safeOriginals : undefined,
+        )
       } catch (error) {
-        if (originals !== target.originals) await this.dropBlob(originals)
+        // keep any originals blob persisted in the ledger so restore can recover replaced entries
+        const persistedOriginals = (await this.load()).agents[targetId]?.originals ?? null
+        if (originals !== target.originals && originals !== persistedOriginals) {
+          await this.dropBlob(originals).catch(() => {})
+        }
+        if (
+          safeOriginals !== target.originals &&
+          safeOriginals !== originals &&
+          safeOriginals !== persistedOriginals
+        ) {
+          await this.dropBlob(safeOriginals).catch(() => {})
+        }
         throw error
       }
       if (originals !== target.originals) await this.dropBlob(target.originals)
+      if (safeOriginals !== originals && safeOriginals !== target.originals) {
+        await this.dropBlob(safeOriginals)
+      }
     })
   }
 
@@ -1133,7 +1240,6 @@ export class McpTerminal {
   }
 
   private async offNow(targetId: McpTerminalTarget, target: Target): Promise<void> {
-    const ledger = await this.load()
     const offTarget: Target = { ...target, on: false }
     const file = await this.fileFor(targetId, target)
     try {
@@ -1195,8 +1301,13 @@ export class McpTerminal {
         )
       })
     } catch (error) {
-      // Kept as written, for a later try; meanwhile the bridge answers with no tools.
-      await this.save({ ...ledger, agents: { ...ledger.agents, [targetId]: offTarget } })
+      // kept as written for a later try while preserving any backup record persisted by write()
+      const current = await this.load()
+      const latest = current.agents[targetId] ?? target
+      await this.save({
+        ...current,
+        agents: { ...current.agents, [targetId]: { ...latest, on: false } },
+      }).catch(() => {})
       throw error
     }
     await this.dropBlob(target.originals)
