@@ -212,8 +212,8 @@ interface SystemThemeHint {
 
 /**
  * Windows follows the taskbar's mode (`ColorPrevalence` + `AccentColor`, then `SystemUsesLightTheme`),
- * Linux reads the XDG desktop portal scheme, and macOS falls back to `nativeTheme.shouldUseDarkColors`
- * for adaptive app-icon edge outlines.
+ * Linux reads the XDG desktop portal scheme, and macOS reads the system appearance via
+ * `AppleInterfaceStyle` because Kettu's own `themeSource` controls `nativeTheme`.
  */
 function whiteGlyph(platform: NodeJS.Platform, hint: SystemThemeHint = {}): boolean {
   if (platform === 'win32') {
@@ -228,7 +228,14 @@ function whiteGlyph(platform: NodeJS.Platform, hint: SystemThemeHint = {}): bool
     return linuxTrayIsWhite(process.env['XDG_CURRENT_DESKTOP'], hint.linuxScheme ?? null)
   }
   if (platform === 'darwin') {
-    return nativeTheme.shouldUseDarkColors
+    // With no forced theme, `nativeTheme` follows the system's effective appearance, which also
+    // handles automatic light/dark switching; only a forced theme needs the raw system value.
+    if (nativeTheme.themeSource === 'system') return nativeTheme.shouldUseDarkColors
+    try {
+      return systemPreferences.getUserDefault('AppleInterfaceStyle', 'string') === 'Dark'
+    } catch {
+      return nativeTheme.shouldUseDarkColors
+    }
   }
   return false
 }
@@ -290,6 +297,7 @@ export class KettuTray {
   private readonly onNativeThemeUpdated = (): void => {
     void this.readTheme()
   }
+  private appleThemeSubscriptionId: number | null = null
   /** 非 macOS 平台防抖重建托盘右键菜单，避免多会话状态抖动连续调用 Win32/Linux setContextMenu。 */
   private menuTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -346,6 +354,14 @@ export class KettuTray {
       })
       this.tray.on('right-click', () => this.popUpMenu())
       nativeTheme.on('updated', this.onNativeThemeUpdated)
+      try {
+        this.appleThemeSubscriptionId = systemPreferences.subscribeNotification(
+          'AppleInterfaceThemeChangedNotification',
+          this.onNativeThemeUpdated,
+        )
+      } catch {
+        this.appleThemeSubscriptionId = null
+      }
     } else if (this.platform === 'win32' || this.platform === 'linux') {
       this.tray.on('click', () => this.deps.open())
       nativeTheme.on('updated', this.onNativeThemeUpdated)
@@ -368,6 +384,15 @@ export class KettuTray {
     this.themeAbort?.abort()
     this.themeAbort = null
     nativeTheme.off('updated', this.onNativeThemeUpdated)
+    if (this.appleThemeSubscriptionId !== null) {
+      const id = this.appleThemeSubscriptionId
+      this.appleThemeSubscriptionId = null
+      try {
+        systemPreferences.unsubscribeNotification(id)
+      } catch {
+        // Ignore missing API in partial test mocks.
+      }
+    }
     if (this.platform === 'win32') {
       systemPreferences.off('accent-color-changed', this.onNativeThemeUpdated)
     }
