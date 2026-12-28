@@ -459,7 +459,7 @@ async function addEntries(
   )
 }
 
-/** One file per rollout name: copies left in both folders would otherwise share one cursor. */
+/** One file per rollout name: copies share one cursor; prefer uncompressed, larger, newer. */
 function pickRollouts(files: readonly Rollout[]): Rollout[] {
   const picked = new Map<string, Rollout>()
   for (const file of files) {
@@ -467,7 +467,8 @@ function pickRollouts(files: readonly Rollout[]): Rollout[] {
     if (
       !other ||
       (other.compressed && !file.compressed) ||
-      (other.compressed === file.compressed && file.mtimeNs > other.mtimeNs)
+      (other.compressed === file.compressed &&
+        (file.size > other.size || (file.size === other.size && file.mtimeNs > other.mtimeNs)))
     ) {
       picked.set(file.name, file)
     }
