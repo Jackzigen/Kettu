@@ -4066,7 +4066,7 @@ a.ui-as-side__item { text-decoration: none; cursor: pointer; }
   background: var(--chip);
   color: var(--muted);
 }
-.ui-as-empty__title { margin-top: 16px; font-size: calc(13px * var(--ui-scale)); line-height: calc(20px * var(--ui-scale)); font-weight: 500; color: var(--strong); }
+.ui-as-empty__title { max-width: calc(430px * var(--ui-scale)); margin-top: 16px; font-size: calc(13px * var(--ui-scale)); line-height: calc(20px * var(--ui-scale)); font-weight: 500; color: var(--strong); overflow-wrap: anywhere; text-wrap: pretty; }
 .ui-as-empty__text { max-width: calc(430px * var(--ui-scale)); margin: 4px 0 0; font-size: calc(13px * var(--ui-scale)); line-height: calc(20px * var(--ui-scale)); color: var(--muted); text-wrap: balance; }
 .ui-as-empty > .ui-buttonc { margin-top: 18px; }
 
