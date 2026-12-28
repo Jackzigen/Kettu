@@ -3074,6 +3074,8 @@ export type ToolContent =
       beforeUnknown?: true
       /** Pre-change line-ending map (`'crlf'` or RLE `(?:[1-9]\d*[cl])+`) when normalized from CRLF/mixed. */
       oldEol?: string
+      /** Pre-delete POSIX permission bits, restored on turn undo. */
+      oldMode?: number
     }
   | { type: 'ref'; ref: ContentRef }
 
@@ -4305,6 +4307,11 @@ export function isToolContent(value: unknown): value is ToolContent {
         (value.oldText === null ||
           typeof value.oldEol !== 'string' ||
           !/^(?:crlf|(?:[1-9]\d*[cl])+)$/.test(value.oldEol))
+      )
+        return false
+      if (
+        value.oldMode !== undefined &&
+        (value.oldText === null || !isNonNegativeSafeInt(value.oldMode) || value.oldMode > 0o7777)
       )
         return false
 

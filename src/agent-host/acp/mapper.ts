@@ -282,6 +282,7 @@ export function toolContent(
         newText,
         ...(oldText === null && raw.beforeUnknown === true ? { beforeUnknown: true } : {}),
         ...(oldEol ? { oldEol } : {}),
+        ...(oldText !== null && typeof raw.oldMode === 'number' ? { oldMode: raw.oldMode } : {}),
       }
       const hasStructured =
         raw.oldStart !== undefined ||

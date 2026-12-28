@@ -292,7 +292,7 @@ function hasReplaceAll(rawInput: string | undefined): boolean {
 
 type FileOp =
   | { kind: 'create'; newText: string }
-  | { kind: 'delete'; oldText: string | null; oldEol?: string }
+  | { kind: 'delete'; oldText: string | null; oldEol?: string; oldMode?: number }
   | {
       kind: 'edit'
       oldText: string
@@ -497,6 +497,7 @@ export function collectTurnFileOps(
             kind: 'delete',
             oldText: crlfToLf(diff.oldText),
             ...(oldEol ? { oldEol } : {}),
+            ...(diff.oldMode !== undefined ? { oldMode: diff.oldMode } : {}),
           })
         } else {
           const oldEol = diff.oldEol ?? encodeOldEol(diff.oldText)
@@ -1062,6 +1063,7 @@ export type ReverseFileResult =
       action: TurnUndoAction
       afterExists: boolean
       afterText: string | null
+      afterMode?: number
     }
   | {
       ok: false
@@ -1093,6 +1095,7 @@ export function reverseFileOps(
   }
   let exists = disk.exists
   let text = disk.text
+  let afterMode: number | undefined
 
   for (let i = ops.length - 1; i >= 0; i--) {
     const op = ops[i]!
@@ -1113,6 +1116,7 @@ export function reverseFileOps(
         }
         exists = false
         text = null
+        afterMode = undefined
         break
       }
       case 'delete': {
@@ -1134,6 +1138,7 @@ export function reverseFileOps(
         }
         exists = true
         text = applyOldEol(op.oldText, op.oldEol) ?? op.oldText
+        afterMode = op.oldMode
         break
       }
       case 'edit': {
@@ -1168,7 +1173,13 @@ export function reverseFileOps(
   else if (!disk.exists && exists) action = 'restore'
   else action = 'revert'
 
-  return { ok: true, action, afterExists: exists, afterText: text }
+  return {
+    ok: true,
+    action,
+    afterExists: exists,
+    afterText: text,
+    ...(afterMode !== undefined ? { afterMode } : {}),
+  }
 }
 
 interface PlannedWrite {
@@ -1187,6 +1198,7 @@ interface PlannedWrite {
   originalBytes: Buffer | null
   originalMode: number | null
   originalNlink: number
+  restoreMode?: number
   writeBytes: Buffer | null
   /** Git repository metadata when the file resides in a Git working tree, for pre-write rechecks. */
   gitInfo?: { topLevel: string; repoRelPath: string }
@@ -1498,6 +1510,7 @@ async function buildPlan(options: {
       originalBytes: disk.rawBytes,
       originalMode: disk.mode,
       originalNlink: disk.nlink,
+      ...(reversed.afterMode !== undefined ? { restoreMode: reversed.afterMode } : {}),
       writeBytes,
       ...(gitState
         ? { gitInfo: { topLevel: gitState.topLevel, repoRelPath: gitState.repoRelPath } }
@@ -1914,7 +1927,12 @@ export async function applyTurnUndo(options: {
         )
         const finalPath = api.join(parentDir, api.basename(write.rootRelative))
         try {
-          await createFileExclusive(finalPath, write.writeBytes ?? Buffer.alloc(0), platform)
+          await createFileExclusive(
+            finalPath,
+            write.writeBytes ?? Buffer.alloc(0),
+            platform,
+            write.restoreMode,
+          )
         } catch (error) {
           if ((error as NodeJS.ErrnoException | undefined)?.code === 'EEXIST') {
             for (let d = createdDirs.length - 1; d >= 0; d--) {

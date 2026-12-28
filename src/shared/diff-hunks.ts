@@ -639,6 +639,7 @@ export function compactDiffItem(diff: DiffContent, options?: CompactDiffOptions)
       oldLineCount,
       newLineCount,
       ...(diff.oldEol !== undefined ? { oldEol: diff.oldEol } : {}),
+      ...(diff.oldMode !== undefined ? { oldMode: diff.oldMode } : {}),
     }
   }
 
@@ -651,6 +652,7 @@ export function compactDiffItem(diff: DiffContent, options?: CompactDiffOptions)
     oldLineCount,
     newLineCount,
     ...(diff.oldEol !== undefined ? { oldEol: diff.oldEol } : {}),
+    ...(diff.oldMode !== undefined ? { oldMode: diff.oldMode } : {}),
   }
 }
 
