@@ -1,6 +1,7 @@
 // 监听仓库的 git 目录，在引用或暂存区发生变化时按防抖窗口通知调用方。
 
 import type { FSWatcher } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { watchUntilGone } from '../watch-until-gone'
 import { isGone, REF_FOLDERS_MAX, RefFolders, tooMany } from './ref-folders'
@@ -59,6 +60,7 @@ const MAX_WAIT_MS = 2000
 const REFS_ENTRIES: ReadonlySet<string> = new Set([
   'HEAD',
   'refs',
+  'reftable',
   'packed-refs',
   'FETCH_HEAD',
   'MERGE_HEAD',
@@ -110,7 +112,11 @@ export function classifyGitDirChange(filename: string | null, isRefsDir: boolean
     // HEAD、MERGE/REBASE 等变更通常同时影响暂存区与工作区视图，保守标记两类失效。
     return {
       refs: true,
-      worktree: first !== 'FETCH_HEAD' && first !== 'refs' && first !== 'packed-refs',
+      worktree:
+        first !== 'FETCH_HEAD' &&
+        first !== 'refs' &&
+        first !== 'reftable' &&
+        first !== 'packed-refs',
     }
   }
   return { refs: false, worktree: true }
@@ -237,6 +243,15 @@ export async function watchGitDir(options: GitDirWatchOptions): Promise<GitDirWa
       add(gitDir, true, false)
       if (commonDir !== gitDir) {
         add(join(commonDir, 'refs'), true, true)
+        // reftable 仓库的公共 reftable 表不在 refs/ 下，递归监听 refs 根听不到它；仅在该目录存在时补听。
+        const reftable = join(commonDir, 'reftable')
+        if (
+          await stat(reftable).then(
+            () => true,
+            () => false,
+          )
+        )
+          add(reftable, true, true)
         add(commonDir, false, false)
       }
       return { mode: 'recursive', error: null }
