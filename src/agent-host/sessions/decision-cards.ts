@@ -458,12 +458,12 @@ export class DecisionCards {
   }
 
   /**
-   * Resolves prior `failed` items (explicit and automatic), explicit `report` items, and any
-   * residual bot_work auto cards when the user continues or rewinds a session, leaving automatic
-   * completion `report` messages untouched. Routine runs and Bot chats keep open `failed` items
-   * across turn starts when `keepOpenFailures` is set so consecutive routine/automatic-Bot
-   * failures merge cleanly and explicit Bot `post_inbox` failures stay open until the user
-   * handles them.
+   * Resolves prior `failed` items (explicit and automatic), explicit `report` items, `hand_off`
+   * items, and any residual bot_work auto cards when the user continues or rewinds a session,
+   * leaving automatic completion `report` messages untouched. Routine runs and Bot chats keep open
+   * `failed` items across turn starts when `keepOpenFailures` is set so consecutive
+   * routine/automatic-Bot failures merge cleanly and explicit Bot `post_inbox` failures stay open
+   * until the user handles them.
    */
   resolveInboxOnContinuation(
     sessionId: string,
@@ -479,8 +479,10 @@ export class DecisionCards {
       record?.origin === 'routine' ||
       Boolean(record?.routine?.routineId) ||
       record?.origin === 'bot_main'
-    const kinds: readonly ('report' | 'failed')[] =
-      isRoutineOrBot && options.keepOpenFailures === true ? ['report'] : ['report', 'failed']
+    const kinds: readonly ('report' | 'failed' | 'hand_off')[] =
+      isRoutineOrBot && options.keepOpenFailures === true
+        ? ['report', 'hand_off']
+        : ['report', 'failed', 'hand_off']
     this.host.deps.agentInbox?.resolveOpenForSessions?.([sessionId], {
       kinds,
       excludeAutoReports: true,
