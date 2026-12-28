@@ -83,7 +83,7 @@ export function collapseMergedTitles(
   const visible = clipped.slice(0, maxTitles)
   return {
     visible,
-    overflowCount: Math.max(0, titles.length - visible.length),
+    overflowCount: Math.max(0, clipped.length - visible.length),
   }
 }
 
