@@ -356,6 +356,21 @@ const UNIVERSAL_RESERVED_SHORTCUTS: ReadonlySet<string> = new Set([
 /** macOS 系统级隐藏/最小化窗口快捷键，防止覆盖导致系统行为异常。 */
 const MAC_RESERVED_SHORTCUTS: ReadonlySet<string> = new Set(['Mod+H', 'Mod+M', 'Mod+Alt+H'])
 
+function isReservedSystemShortcut(
+  parsed: ParsedShortcut,
+  normalized: string,
+  platform?: string,
+): boolean {
+  // On non-darwin platforms Mod and Ctrl map to the same physical Control key, so fold Ctrl into
+  // Mod before checking the universal reserved table.
+  const candidate =
+    platform && platform !== 'darwin' && parsed.ctrl
+      ? serializeShortcut({ ...parsed, mod: true, ctrl: false })
+      : normalized
+  if (UNIVERSAL_RESERVED_SHORTCUTS.has(candidate)) return true
+  return platform === 'darwin' && MAC_RESERVED_SHORTCUTS.has(normalized)
+}
+
 export type ShortcutValidationReason = 'invalid' | 'missing-modifier' | 'reserved-system'
 
 export type ShortcutValidationResult =
@@ -378,18 +393,15 @@ export function validateCustomShortcut(raw: unknown, platform?: string): Shortcu
     return { ok: false, reason: 'missing-modifier' }
   }
   const normalized = serializeShortcut(parsed)
-  if (UNIVERSAL_RESERVED_SHORTCUTS.has(normalized)) {
-    return { ok: false, reason: 'reserved-system' }
-  }
-  if (platform === 'darwin' && MAC_RESERVED_SHORTCUTS.has(normalized)) {
+  if (isReservedSystemShortcut(parsed, normalized, platform)) {
     return { ok: false, reason: 'reserved-system' }
   }
   return { ok: true, normalized, parsed }
 }
 
 /** 判断值是否为可写入配置文件的合法自定义快捷键串（平台无关校验）。 */
-export function isValidCustomShortcut(value: unknown): value is string {
-  return validateCustomShortcut(value).ok
+export function isValidCustomShortcut(value: unknown, platform?: string): value is string {
+  return validateCustomShortcut(value, platform).ok
 }
 
 /**
@@ -407,10 +419,7 @@ export function validateGlobalShortcut(raw: unknown, platform?: string): Shortcu
     return { ok: false, reason: 'missing-modifier' }
   }
   const normalized = serializeShortcut(parsed)
-  if (UNIVERSAL_RESERVED_SHORTCUTS.has(normalized)) {
-    return { ok: false, reason: 'reserved-system' }
-  }
-  if (platform === 'darwin' && MAC_RESERVED_SHORTCUTS.has(normalized)) {
+  if (isReservedSystemShortcut(parsed, normalized, platform)) {
     return { ok: false, reason: 'reserved-system' }
   }
   return { ok: true, normalized, parsed }
@@ -454,25 +463,34 @@ export function validateStopSessionShortcut(
 }
 
 /** Whether a value is a valid persisted `shortcuts.stopSession` setting. */
-export function isValidStopSessionShortcut(value: unknown): value is StopSessionShortcut {
-  return validateStopSessionShortcut(value).ok
+export function isValidStopSessionShortcut(
+  value: unknown,
+  platform?: string,
+): value is StopSessionShortcut {
+  return validateStopSessionShortcut(value, platform).ok
 }
 
 /** Normalizes a persisted `shortcuts.stopSession` value; invalid values fall back to `'esc'`. */
-export function sanitizeStopSessionShortcut(raw: unknown): StopSessionShortcut {
-  const checked = validateStopSessionShortcut(raw)
+export function sanitizeStopSessionShortcut(raw: unknown, platform?: string): StopSessionShortcut {
+  const checked = validateStopSessionShortcut(raw, platform)
   return checked.ok ? checked.normalized : DEFAULT_STOP_SESSION_SHORTCUT
 }
 
 /** Classifies a `shortcuts.stopSession` value into its UI mode. */
-export function stopSessionMode(value: StopSessionShortcut | undefined): StopSessionMode {
-  const normalized = sanitizeStopSessionShortcut(value)
+export function stopSessionMode(
+  value: StopSessionShortcut | undefined,
+  platform?: string,
+): StopSessionMode {
+  const normalized = sanitizeStopSessionShortcut(value, platform)
   return isStopSessionPreset(normalized) ? normalized : 'custom'
 }
 
 /** Returns the normalized custom binding when `stopSession` is rebound, or null for preset modes. */
-export function customStopSessionBinding(value: StopSessionShortcut | undefined): string | null {
-  const normalized = sanitizeStopSessionShortcut(value)
+export function customStopSessionBinding(
+  value: StopSessionShortcut | undefined,
+  platform?: string,
+): string | null {
+  const normalized = sanitizeStopSessionShortcut(value, platform)
   return isStopSessionPreset(normalized) ? null : normalized
 }
 
@@ -509,7 +527,7 @@ export class DoubleEscGate {
     now: number,
   ): StopSessionKeyOutcome {
     if (event.isComposing || event.keyCode === 229) return 'none'
-    const normalized = sanitizeStopSessionShortcut(setting)
+    const normalized = sanitizeStopSessionShortcut(setting, platform)
     if (normalized === 'off') {
       this.reset()
       return 'none'
@@ -543,14 +561,14 @@ export class DoubleEscGate {
 }
 
 /** Whether a value is a valid persisted `shortcuts.toggleWindow` string (empty = off). */
-export function isValidToggleWindowShortcut(value: unknown): value is string {
-  return value === '' || validateGlobalShortcut(value).ok
+export function isValidToggleWindowShortcut(value: unknown, platform?: string): value is string {
+  return value === '' || validateGlobalShortcut(value, platform).ok
 }
 
 /** Normalizes a persisted `shortcuts.toggleWindow` value; invalid or empty values become `''`. */
-export function sanitizeToggleWindowShortcut(raw: unknown): string {
+export function sanitizeToggleWindowShortcut(raw: unknown, platform?: string): string {
   if (typeof raw !== 'string' || raw === '') return ''
-  const checked = validateGlobalShortcut(raw)
+  const checked = validateGlobalShortcut(raw, platform)
   return checked.ok ? checked.normalized : ''
 }
 
@@ -660,10 +678,11 @@ export function eventToShortcut(
 export function resolveShortcut(
   id: CustomizableShortcutId,
   overrides?: CustomShortcutOverrides | null,
+  platform?: string,
 ): string {
   const custom = overrides?.[id]
   if (custom) {
-    const checked = validateCustomShortcut(custom)
+    const checked = validateCustomShortcut(custom, platform)
     if (checked.ok) return checked.normalized
   }
   return CUSTOMIZABLE_SHORTCUT_MAP[id].defaultKeys
@@ -672,10 +691,11 @@ export function resolveShortcut(
 /** 一次性解析全部 16 项可自定义快捷键当前生效绑定。 */
 export function resolveAllShortcuts(
   overrides?: CustomShortcutOverrides | null,
+  platform?: string,
 ): Record<CustomizableShortcutId, string> {
   const resolved = {} as Record<CustomizableShortcutId, string>
   for (const def of CUSTOMIZABLE_SHORTCUTS) {
-    resolved[def.id] = resolveShortcut(def.id, overrides)
+    resolved[def.id] = resolveShortcut(def.id, overrides, platform)
   }
   return resolved
 }
@@ -688,19 +708,22 @@ export function isCustomizedShortcut(
 ): boolean {
   const custom = overrides?.[id]
   if (!custom) return false
-  const effective = resolveShortcut(id, overrides)
+  const effective = resolveShortcut(id, overrides, platform)
   const fallback = CUSTOMIZABLE_SHORTCUT_MAP[id].defaultKeys
   if (platform) return !shortcutsEquivalentOnPlatform(effective, fallback, platform)
   return effective !== fallback
 }
 
 /** 清洗并规范化覆写映射表：移除非法项、未知键以及与默认值相同的冗余项。 */
-export function sanitizeShortcutOverrides(raw: unknown): CustomShortcutOverrides {
+export function sanitizeShortcutOverrides(
+  raw: unknown,
+  platform?: string,
+): CustomShortcutOverrides {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
   const cleaned: CustomShortcutOverrides = {}
   for (const [id, value] of Object.entries(raw)) {
     if (!isCustomizableShortcutId(id)) continue
-    const checked = validateCustomShortcut(value)
+    const checked = validateCustomShortcut(value, platform)
     if (!checked.ok) continue
     if (checked.normalized === CUSTOMIZABLE_SHORTCUT_MAP[id].defaultKeys) continue
     cleaned[id] = checked.normalized
@@ -715,7 +738,7 @@ export function withShortcutOverride(
   binding: string | null,
   platform?: string,
 ): CustomShortcutOverrides {
-  const next: CustomShortcutOverrides = sanitizeShortcutOverrides(overrides)
+  const next: CustomShortcutOverrides = sanitizeShortcutOverrides(overrides, platform)
   if (binding === null) {
     delete next[id]
     return next
@@ -1028,7 +1051,7 @@ function findShortcutConflictInternal(
   for (const def of CUSTOMIZABLE_SHORTCUTS) {
     if (def.id === excludeId) continue
     if (!desktop && def.desktopOnly) continue
-    const other = resolveShortcut(def.id, overrides)
+    const other = resolveShortcut(def.id, overrides, platform)
     if (shortcutsEquivalentOnPlatform(normalized, other, platform)) {
       return { kind: 'custom', actionId: def.id, binding: other }
     }
@@ -1047,7 +1070,7 @@ function findShortcutConflictInternal(
     }
   }
 
-  const stopSessionCustom = customStopSessionBinding(options.stopSessionShortcut)
+  const stopSessionCustom = customStopSessionBinding(options.stopSessionShortcut, platform)
   if (stopSessionCustom && shortcutsEquivalentOnPlatform(normalized, stopSessionCustom, platform)) {
     return { kind: 'stop-session', binding: stopSessionCustom }
   }
@@ -1160,7 +1183,7 @@ export function findAllShortcutConflicts(
   const desktop = options.desktop ?? true
   for (const def of CUSTOMIZABLE_SHORTCUTS) {
     if (!desktop && def.desktopOnly) continue
-    const binding = resolveShortcut(def.id, overrides)
+    const binding = resolveShortcut(def.id, overrides, platform)
     const conflict = findShortcutConflict(def.id, binding, overrides, platform, options)
     if (conflict) conflicts[def.id] = conflict
   }
@@ -1491,11 +1514,11 @@ export function buildShortcutList({
   platform,
 }: BuildShortcutListOptions): Shortcut[] {
   const mac = platform ? platform === 'darwin' : historyShortcuts.back === 'Mod+['
-  const normalizedStopSession = sanitizeStopSessionShortcut(stopSession)
+  const normalizedStopSession = sanitizeStopSessionShortcut(stopSession, platform)
   const customItem = (id: CustomizableShortcutId): Shortcut[] => {
     const def = CUSTOMIZABLE_SHORTCUT_MAP[id]
     if (!desktop && def.desktopOnly) return []
-    return [{ group: def.group, action: id, keys: resolveShortcut(id, overrides) }]
+    return [{ group: def.group, action: id, keys: resolveShortcut(id, overrides, platform) }]
   }
 
   return [

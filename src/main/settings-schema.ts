@@ -497,7 +497,7 @@ const isStopShortcutValue: Check = (value, path) =>
 /** Validates an optional desktop global shortcut (empty = disabled). */
 const isOptionalGlobalShortcut: Check = (value, path) => {
   if (value === '') return null
-  const checked = validateGlobalShortcut(value)
+  const checked = validateGlobalShortcut(value, process.platform)
   if (checked.ok) return null
   if (checked.reason === 'missing-modifier') {
     return `"${path}" must include at least one modifier key (Mod, Ctrl or Alt)`
@@ -510,7 +510,7 @@ const isOptionalGlobalShortcut: Check = (value, path) => {
 
 /** Validates `shortcuts.stopSession`: `'esc'`, `'double-esc'`, `'off'`, or a custom shortcut. */
 const isStopSessionSetting: Check = (value, path) => {
-  const checked = validateStopSessionShortcut(value)
+  const checked = validateStopSessionShortcut(value, process.platform)
   if (checked.ok) return null
   if (checked.reason === 'missing-modifier') {
     return `"${path}" must be "esc", "double-esc", "off", or include Mod, Ctrl or Alt (or use F1-F12)`
@@ -528,7 +528,7 @@ const isShortcutOverrides: Check = (value, path) => {
     if (!isCustomizableShortcutId(id)) {
       return `"${path}" names an unknown shortcut "${id}"`
     }
-    const checked = validateCustomShortcut(shortcut)
+    const checked = validateCustomShortcut(shortcut, process.platform)
     if (!checked.ok) {
       if (checked.reason === 'missing-modifier') {
         return `"${path}.${id}" must include Mod, Ctrl or Alt (or use F1-F12)`
@@ -554,7 +554,7 @@ function readShortcutOverrides(raw: unknown, problems: string[]): CustomShortcut
       problems.push(`"shortcuts.overrides" names an unknown shortcut "${id}"`)
       continue
     }
-    const checked = validateCustomShortcut(value)
+    const checked = validateCustomShortcut(value, process.platform)
     if (!checked.ok) {
       problems.push(`"shortcuts.overrides.${id}" is not a valid customizable shortcut`)
       continue
@@ -2833,16 +2833,28 @@ export function mergeSettings(
     }
   }
   if (patch.shortcuts?.overrides !== undefined) {
-    edit('shortcuts').overrides = sanitizeShortcutOverrides(patch.shortcuts.overrides)
+    edit('shortcuts').overrides = sanitizeShortcutOverrides(
+      patch.shortcuts.overrides,
+      process.platform,
+    )
   }
   if (patch.shortcuts?.toggleWindow !== undefined) {
-    edit('shortcuts').toggleWindow = sanitizeToggleWindowShortcut(patch.shortcuts.toggleWindow)
+    edit('shortcuts').toggleWindow = sanitizeToggleWindowShortcut(
+      patch.shortcuts.toggleWindow,
+      process.platform,
+    )
   }
   if (patch.shortcuts?.captureArea !== undefined) {
-    edit('shortcuts').captureArea = sanitizeToggleWindowShortcut(patch.shortcuts.captureArea)
+    edit('shortcuts').captureArea = sanitizeToggleWindowShortcut(
+      patch.shortcuts.captureArea,
+      process.platform,
+    )
   }
   if (patch.shortcuts?.stopSession !== undefined) {
-    edit('shortcuts').stopSession = sanitizeStopSessionShortcut(patch.shortcuts.stopSession)
+    edit('shortcuts').stopSession = sanitizeStopSessionShortcut(
+      patch.shortcuts.stopSession,
+      process.platform,
+    )
   }
   if (patch.proxy) {
     next.proxy = normalizeProxy(patch.proxy)
@@ -3401,13 +3413,13 @@ export function parseSettingsFile(raw: unknown): LoadedSettings {
       if (section === 'shortcuts' && (key === 'toggleWindow' || key === 'captureArea')) {
         const problem = isOptionalGlobalShortcut(value[key], `shortcuts.${key}`)
         if (problem) problems.push(problem)
-        else target[key] = sanitizeToggleWindowShortcut(value[key])
+        else target[key] = sanitizeToggleWindowShortcut(value[key], process.platform)
         continue
       }
       if (section === 'shortcuts' && key === 'stopSession') {
         const problem = isStopSessionSetting(value[key], 'shortcuts.stopSession')
         if (problem) problems.push(problem)
-        else target[key] = sanitizeStopSessionShortcut(value[key])
+        else target[key] = sanitizeStopSessionShortcut(value[key], process.platform)
         continue
       }
       if (section === 'browser' && key === 'proxy') {
