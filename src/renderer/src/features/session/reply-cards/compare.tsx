@@ -65,7 +65,9 @@ export function Compare({ card }: { card: ReplyCard }) {
             return (
               <div role="row" key={r} data-last={r === card.rows.length - 1 || undefined}>
                 <span role="rowheader" style={{ gridRow: r + 2 }}>
-                  <span className="rc-compare-text">{row[0]}</span>
+                  <span className="rc-compare-text">
+                    <CardText>{row[0] ?? ''}</CardText>
+                  </span>
                 </span>
                 {options.map((_, i) => (
                   <span role="cell" key={i} style={{ gridRow: r + 2, gridColumn: i + 2 }}>
