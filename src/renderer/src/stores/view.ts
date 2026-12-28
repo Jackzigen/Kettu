@@ -2684,15 +2684,17 @@ export function openOverview(): void {
         if (s.main.kind === 'overview' && !s.settings.open) {
           return {
             sidebarResetSeq: { ...s.sidebarResetSeq, overview: s.sidebarResetSeq.overview + 1 },
+            sidebarView: 'projects',
           }
         }
         if (s.main.kind === 'overview') {
-          return { settings: { ...s.settings, open: false } }
+          return { settings: { ...s.settings, open: false }, sidebarView: 'projects' }
         }
         restoreScroll = true
         return {
           main: { kind: 'overview' },
           settings: { ...s.settings, open: false },
+          sidebarView: 'projects',
         }
       })
       if (restoreScroll) returned.add(viewKey({ kind: 'overview' }))
@@ -4182,14 +4184,13 @@ export function setSidebarView(sidebarView: SidebarView): void {
 /** Toggles the sidebar body between the Activity view and the project list. */
 export function toggleSidebarActivity(): void {
   // Out of sight, the sidebar opens on Activity whatever it showed before.
-  if (!sidebarInView(useViewStore.getState(), isNarrowWindow())) {
-    setSidebarView('activity')
-    setSidebarPanelOpen(true)
-    return
-  }
-  useViewStore.setState((s) => ({
-    sidebarView: s.sidebarView === 'activity' ? 'projects' : 'activity',
-  }))
+  const outOfSight = !sidebarInView(useViewStore.getState(), isNarrowWindow())
+  useViewStore.setState((s) => {
+    const sidebarView = outOfSight || s.sidebarView !== 'activity' ? 'activity' : 'projects'
+    const leave = sidebarView === 'activity' && s.main.kind === 'overview'
+    return { sidebarView, ...(leave ? withLayout(s, s.layout, true) : {}) }
+  })
+  if (outOfSight) setSidebarPanelOpen(true)
 }
 
 /** Whether the sidebar's list is on screen: shown for good, floating, or as a narrow window's drawer. */

@@ -530,7 +530,7 @@ export function SidebarList() {
     }
   }, [])
 
-  if (isInboxOpen) {
+  if (isInboxOpen && sidebarView !== 'activity') {
     return (
       <PartBoundary>
         <LazyInboxSenderList variant="classic" onBackToSessions={backToSessions} />

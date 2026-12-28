@@ -856,17 +856,17 @@ export function ActivityPanel() {
     />
   )
 
-  const isInboxOpen = useViewStore((s) => s.main.kind === 'overview')
+  const showInbox = useViewStore((s) => s.main.kind === 'overview') && sidebarView !== 'activity'
 
   return (
     <div
       ref={panelRef}
       className="kettu-ab-panel kettu-side-list"
       role="presentation"
-      onKeyDown={isInboxOpen ? undefined : moveRowFocus}
+      onKeyDown={showInbox ? undefined : moveRowFocus}
     >
       <AutoFollowActiveSession />
-      {loaded && sidebarView !== 'activity' && !isInboxOpen && (
+      {loaded && sidebarView !== 'activity' && !showInbox && (
         <SidebarTabStopSync
           projects={projects}
           hosts={flatHosts ?? hosts}
@@ -875,7 +875,7 @@ export function ActivityPanel() {
           flat={flat}
         />
       )}
-      {isInboxOpen ? (
+      {showInbox ? (
         <PartBoundary>
           <LazyInboxSenderList variant="activity" />
         </PartBoundary>
