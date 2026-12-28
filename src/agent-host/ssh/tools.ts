@@ -2679,10 +2679,11 @@ export class SshTools {
     if (sessionInfo.unattended && sessionInfo.mode !== 'full_access') {
       return failed('Unattended sessions cannot open SSH port forwards in MVP.')
     }
-    const needsForwardLease = !bot && !this.mayRead(caller.sessionId, server, sessionInfo.tier)
+    const needsForwardLease = !bot && !this.leases.hasAccess(caller.sessionId, [server.id], 'exec')
     if (needsForwardLease && !directAccess(sessionInfo.tier, [server])) {
       return failed(
-        `No active SSH access lease for "${server.alias}". Call ssh_request_access first.`,
+        `No active "exec" SSH lease covering "${server.alias}". ` +
+          'Call ssh_request_access with level "exec" first.',
       )
     }
 
@@ -2732,7 +2733,7 @@ export class SshTools {
         agentName: sessionInfo.agentName,
         tier: sessionInfo.tier,
         servers: [server],
-        level: 'read',
+        level: 'exec',
         durationMinutes: 0,
       })
     }
@@ -2763,7 +2764,7 @@ export class SshTools {
         snap.turn,
         server,
         snap.routes,
-        'read',
+        'exec',
         open,
       )
 
